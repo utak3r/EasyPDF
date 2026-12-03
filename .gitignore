@@ -1,0 +1,8 @@
+build/
+out/
+third_party/pdfium/
+third_party/qpdf/
+vcpkg_installed/
+CMakeUserPresets.json
+.vs/
+*.user
