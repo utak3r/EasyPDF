@@ -1,0 +1,15 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "EasyPDF (test01.pdf)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${command:cmake.launchTargetPath}",
+      "args": [
+        "${workspaceFolder}\\test01.pdf"
+      ],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

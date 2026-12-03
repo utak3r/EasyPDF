@@ -1,0 +1,8 @@
+{
+  "cmake.debugConfig": {
+    "args": [
+      "${workspaceFolder}\\test01.pdf"
+    ],
+    "cwd": "${workspaceFolder}"
+  }
+}
