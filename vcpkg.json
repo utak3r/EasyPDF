@@ -1,0 +1,9 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "easypdf",
+  "version-string": "0.1.0",
+  "builtin-baseline": "794de0fc4752561d5a17c34f83195b3192e9764f",
+  "dependencies": [
+    "qpdf"
+  ]
+}
