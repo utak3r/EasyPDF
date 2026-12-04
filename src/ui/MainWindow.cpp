@@ -33,8 +33,6 @@
 namespace {
 
 constexpr double kBaseScale = 96.0 / 72.0;
-constexpr double kMinZoomPercent = 25.0;
-constexpr double kMaxZoomPercent = 400.0;
 constexpr std::array<double, 13> kZoomSteps = {
     25.0, 33.0, 50.0, 67.0, 75.0, 90.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0, 400.0
 };
@@ -51,7 +49,7 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     , m_layoutOptions(layoutOptions)
     , m_session(std::make_unique<easypdf::core::DocumentSession>())
     , m_cache(std::make_unique<PageTileCache>())
-    , m_worker(new PdfWorker(this))
+    , m_worker(std::make_unique<PdfWorker>())
     , m_zoomMode(layoutOptions.defaultZoomMode)
     , m_zoomPercent(std::clamp(layoutOptions.defaultZoomPercent, kMinZoomPercent, kMaxZoomPercent))
 {
@@ -62,10 +60,10 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     setupCentralWidgets();
     setupStatusBar();
 
-    connect(m_worker, &PdfWorker::documentOpened, this, &MainWindow::onDocumentOpened);
-    connect(m_worker, &PdfWorker::documentOpenFailed, this, &MainWindow::onDocumentOpenFailed);
-    connect(m_worker, &PdfWorker::pageRendered, this, &MainWindow::onPageRendered);
-    connect(m_worker, &PdfWorker::pageRenderFailed, this, &MainWindow::onPageRenderFailed);
+    connect(m_worker.get(), &PdfWorker::documentOpened, this, &MainWindow::onDocumentOpened);
+    connect(m_worker.get(), &PdfWorker::documentOpenFailed, this, &MainWindow::onDocumentOpenFailed);
+    connect(m_worker.get(), &PdfWorker::pageRendered, this, &MainWindow::onPageRendered);
+    connect(m_worker.get(), &PdfWorker::pageRenderFailed, this, &MainWindow::onPageRenderFailed);
 
     m_navigationPanel->setVisible(m_layoutOptions.showNavigationPanel);
     m_toolsPanel->setVisible(m_layoutOptions.showToolsPanel);
@@ -86,7 +84,11 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     updateDocumentActions();
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    m_worker.reset();
+    delete takeCentralWidget();
+}
 
 void MainWindow::openPdf(const QString& filePath)
 {
@@ -100,6 +102,7 @@ void MainWindow::openPdf(const QString& filePath)
     }
 
     m_worker->clearPendingRenders();
+    m_hasPendingRenders = false;
     m_cache->clear();
     m_currentPage = 0;
 
@@ -121,6 +124,7 @@ void MainWindow::closeDocument()
 {
     m_pendingOpenPath.clear();
     m_worker->closeDocument();
+    m_hasPendingRenders = false;
     m_cache->clear();
     m_session->reset({});
 
@@ -153,13 +157,15 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
             auto* wheelEvent = static_cast<QWheelEvent*>(event);
             if ((wheelEvent->modifiers() & Qt::ControlModifier) != 0 && m_session->isOpen()) {
                 const int deltaY = wheelEvent->angleDelta().y();
-                if (deltaY > 0) {
-                    zoomIn(wheelEvent->position());
-                } else if (deltaY < 0) {
-                    zoomOut(wheelEvent->position());
+                if (deltaY != 0) {
+                    if (deltaY > 0) {
+                        zoomIn(wheelEvent->position());
+                    } else {
+                        zoomOut(wheelEvent->position());
+                    }
+                    wheelEvent->accept();
+                    return true;
                 }
-                wheelEvent->accept();
-                return true;
             }
         }
     }
@@ -174,7 +180,6 @@ void MainWindow::onOpenFileRequested()
         m_lastOpenDir,
         tr("PDF Files (*.pdf);;All Files (*.*)"));
     if (!filePath.isEmpty()) {
-        m_lastOpenDir = QFileInfo(filePath).absolutePath();
         openPdf(filePath);
     }
 }
@@ -272,10 +277,12 @@ void MainWindow::onPageRendered(
     }
 
     m_cache->insert(PageCacheKey::make(pageIndex, scale, devicePixelRatio), image);
-    m_viewport->updatePage(pageIndex);
+    if (std::abs(scale - m_viewport->scale()) < 1e-6) {
+        m_viewport->updatePage(pageIndex);
 
-    if (pageIndex == m_currentPage) {
-        updateStatusBar(m_currentPage, elapsedMs);
+        if (pageIndex == m_currentPage) {
+            updateStatusBar(m_currentPage, elapsedMs);
+        }
     }
 }
 
@@ -759,7 +766,13 @@ void MainWindow::scheduleVisiblePages()
         updateDocumentActions();
     }
 
-    m_worker->setPendingRenders(needed, m_viewport->scale(), m_viewport->devicePixelRatioF());
+    if (!needed.isEmpty()) {
+        m_worker->setPendingRenders(needed, m_viewport->scale(), m_viewport->devicePixelRatioF());
+        m_hasPendingRenders = true;
+    } else if (m_hasPendingRenders) {
+        m_worker->clearPendingRenders();
+        m_hasPendingRenders = false;
+    }
 }
 
 void MainWindow::updateDocumentActions()
@@ -779,11 +792,9 @@ void MainWindow::updateDocumentActions()
     m_goToPageAction->setEnabled(hasPages);
 }
 
-void MainWindow::updateStatusBar(int pageIndex, qint64 lastRenderMs)
+void MainWindow::updateStatusBar(int /*pageIndex*/, qint64 lastRenderMs)
 {
-    QString msg = QStringLiteral("Page %1 / %2 | PDF %3")
-                      .arg(pageIndex + 1)
-                      .arg(m_session->pageCount())
+    QString msg = QStringLiteral("PDF %1")
                       .arg(QString::fromStdString(m_session->pdfVersion()));
     if (lastRenderMs >= 0) {
         msg += QStringLiteral(" | Rendered in %1 ms").arg(lastRenderMs);

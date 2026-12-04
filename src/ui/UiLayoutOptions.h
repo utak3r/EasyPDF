@@ -1,5 +1,8 @@
 #pragma once
 
+inline constexpr double kMinZoomPercent = 25.0;
+inline constexpr double kMaxZoomPercent = 400.0;
+
 enum class ZoomMode {
     Custom,
     FitWidth,

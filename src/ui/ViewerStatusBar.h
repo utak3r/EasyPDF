@@ -46,7 +46,7 @@ private:
     void commitPageInput();
     void commitZoomText(const QString& rawText);
     void updatePageControls();
-    void updateZoomText();
+    void updateZoomText(bool force = false);
 
     QLabel* m_statusLabel = nullptr;
     QToolButton* m_prevPageButton = nullptr;

@@ -1,4 +1,4 @@
-#include "SidePanel.h"
+#include "ui/SidePanel.h"
 
 #include <QFont>
 #include <QFrame>

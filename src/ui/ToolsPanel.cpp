@@ -1,6 +1,6 @@
-#include "ToolsPanel.h"
+#include "ui/ToolsPanel.h"
 
-#include "SidePanel.h"
+#include "ui/SidePanel.h"
 
 #include <QLabel>
 #include <QVBoxLayout>

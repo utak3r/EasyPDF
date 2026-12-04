@@ -17,8 +17,6 @@
 
 namespace {
 
-constexpr double kMinZoomPercent = 25.0;
-constexpr double kMaxZoomPercent = 400.0;
 constexpr int kButtonHeight = 22;
 constexpr int kSeparatorHeight = 16;
 
@@ -189,9 +187,7 @@ void ViewerStatusBar::setDocumentOpen(bool open, int pageCount)
 
     updatePageControls();
 
-    m_zoomOutButton->setEnabled(m_documentOpen);
     m_zoomCombo->setEnabled(m_documentOpen);
-    m_zoomInButton->setEnabled(m_documentOpen);
     updateZoomText();
 }
 
@@ -233,7 +229,7 @@ bool ViewerStatusBar::eventFilter(QObject* watched, QEvent* event)
             if (QLineEdit* comboEdit = m_zoomCombo->lineEdit(); comboEdit != nullptr && comboEdit->isModified()) {
                 commitZoomText(m_zoomCombo->currentText());
             } else {
-                updateZoomText();
+                updateZoomText(true);
             }
         }
     }
@@ -284,7 +280,7 @@ void ViewerStatusBar::commitZoomText(const QString& rawText)
     bool ok = false;
     const double parsed = cleaned.toDouble(&ok);
     if (!ok || !std::isfinite(parsed)) {
-        updateZoomText();
+        updateZoomText(true);
         return;
     }
 
@@ -309,7 +305,9 @@ void ViewerStatusBar::updatePageControls()
 
     m_updatingWidgets = true;
     if (hasPages) {
-        m_pageEdit->setText(QString::number(m_currentPage + 1));
+        if (!m_pageEdit->hasFocus()) {
+            m_pageEdit->setText(QString::number(m_currentPage + 1));
+        }
         m_pageTotalLabel->setText(QStringLiteral("/ %1").arg(m_pageCount));
     } else {
         m_pageEdit->clear();
@@ -322,12 +320,17 @@ void ViewerStatusBar::updatePageControls()
     m_nextPageButton->setEnabled(hasPages && m_currentPage + 1 < m_pageCount);
 }
 
-void ViewerStatusBar::updateZoomText()
+void ViewerStatusBar::updateZoomText(bool force)
 {
     m_updatingWidgets = true;
-    m_zoomCombo->setCurrentText(formatZoomPercent(m_zoomPercent));
-    if (QLineEdit* comboEdit = m_zoomCombo->lineEdit(); comboEdit != nullptr) {
-        comboEdit->setModified(false);
+    if (force || !m_zoomCombo->hasFocus()) {
+        m_zoomCombo->setCurrentText(formatZoomPercent(m_zoomPercent));
+        if (QLineEdit* comboEdit = m_zoomCombo->lineEdit(); comboEdit != nullptr) {
+            comboEdit->setModified(false);
+        }
     }
     m_updatingWidgets = false;
+
+    m_zoomOutButton->setEnabled(m_documentOpen && m_zoomPercent > kMinZoomPercent + 0.5);
+    m_zoomInButton->setEnabled(m_documentOpen && m_zoomPercent < kMaxZoomPercent - 0.5);
 }

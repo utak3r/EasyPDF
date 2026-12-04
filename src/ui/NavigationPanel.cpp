@@ -1,6 +1,6 @@
-#include "NavigationPanel.h"
+#include "ui/NavigationPanel.h"
 
-#include "SidePanel.h"
+#include "ui/SidePanel.h"
 
 #include <QLabel>
 #include <QTabWidget>

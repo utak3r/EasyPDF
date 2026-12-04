@@ -82,7 +82,7 @@ private:
     UiLayoutOptions m_layoutOptions;
     std::unique_ptr<easypdf::core::DocumentSession> m_session;
     std::unique_ptr<PageTileCache> m_cache;
-    PdfWorker* m_worker = nullptr;
+    std::unique_ptr<PdfWorker> m_worker;
 
     QSplitter* m_splitter = nullptr;
     NavigationPanel* m_navigationPanel = nullptr;
@@ -109,4 +109,5 @@ private:
     ZoomMode m_zoomMode = ZoomMode::Custom;
     double m_zoomPercent = 100.0;
     bool m_applyingFitZoom = false;
+    bool m_hasPendingRenders = false;
 };
