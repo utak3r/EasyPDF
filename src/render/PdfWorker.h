@@ -18,6 +18,7 @@ public:
     PdfWorker& operator=(const PdfWorker&) = delete;
 
     void openDocument(const QString& filePath);
+    void closeDocument();
 
     // Replaces any queued (not yet started) render requests with the given
     // page list in LIFO priority order (last element renders first).

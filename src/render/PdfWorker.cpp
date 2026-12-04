@@ -144,6 +144,13 @@ public:
         m_pending.clear();
     }
 
+    void closeDocument()
+    {
+        clearPendingRenders();
+        m_document.reset();
+        m_file.reset();
+    }
+
     void openDocument(const QString& filePath)
     {
         clearPendingRenders();
@@ -385,6 +392,15 @@ void PdfWorker::openDocument(const QString& filePath)
     QMetaObject::invokeMethod(
         m_impl,
         [impl = m_impl, filePath]() { impl->openDocument(filePath); },
+        Qt::QueuedConnection);
+}
+
+void PdfWorker::closeDocument()
+{
+    m_impl->clearPendingRenders();
+    QMetaObject::invokeMethod(
+        m_impl,
+        [impl = m_impl]() { impl->closeDocument(); },
         Qt::QueuedConnection);
 }
 
