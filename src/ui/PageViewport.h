@@ -16,11 +16,15 @@ public:
     explicit PageViewport(PageTileCache* cache, QWidget* parent = nullptr);
 
     void setDocumentPages(const QList<QSizeF>& pageSizesPt, double scale);
+    void setScale(double scale);
     void setMessage(const QString& text);
     void updatePage(int pageIndex);
 
     double scale() const noexcept { return m_scale; }
     int pageCount() const noexcept { return static_cast<int>(m_pageSizesPt.size()); }
+    QSizeF pageSizePt(int pageIndex) const noexcept;
+    qreal pageTop(int pageIndex) const noexcept;
+    static constexpr qreal canvasPadding() noexcept { return 16.0; }
 
     // Returns uncached page indices needed for visibleRect (+1 prefetch above/below)
     // in LIFO order (last element = highest priority).

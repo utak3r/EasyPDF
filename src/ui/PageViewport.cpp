@@ -11,7 +11,7 @@
 
 namespace {
 constexpr qreal kPageGap = 14.0;
-constexpr qreal kCanvasPadding = 16.0;
+constexpr qreal kCanvasPadding = PageViewport::canvasPadding();
 } // namespace
 
 PageViewport::PageViewport(PageTileCache* cache, QWidget* parent)
@@ -26,6 +26,22 @@ void PageViewport::setDocumentPages(const QList<QSizeF>& pageSizesPt, double sca
     m_pageSizesPt = pageSizesPt;
     m_scale = std::max(0.05, scale);
     m_message.clear();
+    rebuildLayout();
+    updateGeometry();
+    resize(m_contentSize);
+    update();
+}
+
+void PageViewport::setScale(double scale)
+{
+    const double clamped = std::max(0.05, scale);
+    if (std::abs(clamped - m_scale) < 1e-6) {
+        return;
+    }
+    m_scale = clamped;
+    if (m_pageSizesPt.isEmpty()) {
+        return;
+    }
     rebuildLayout();
     updateGeometry();
     resize(m_contentSize);
@@ -48,6 +64,22 @@ void PageViewport::updatePage(int pageIndex)
         return;
     }
     update(pageRect(pageIndex).toAlignedRect().adjusted(-2, -2, 2, 2));
+}
+
+QSizeF PageViewport::pageSizePt(int pageIndex) const noexcept
+{
+    if (pageIndex < 0 || pageIndex >= m_pageSizesPt.size()) {
+        return {};
+    }
+    return m_pageSizesPt[pageIndex];
+}
+
+qreal PageViewport::pageTop(int pageIndex) const noexcept
+{
+    if (pageIndex < 0 || pageIndex >= m_layouts.size()) {
+        return 0.0;
+    }
+    return m_layouts[pageIndex].top;
 }
 
 QList<int> PageViewport::neededPagesForRect(const QRect& visibleRect, int* currentPageOut) const
