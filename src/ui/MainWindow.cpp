@@ -184,7 +184,7 @@ void MainWindow::onAboutRequested()
     QMessageBox::about(
         this,
         tr("About EasyPDF"),
-        tr("EasyPDF %1\n\nFast Qt6 + PDFium + QPDF viewer")
+        tr("EasyPDF %1\n\nFast PDF viewer")
             .arg(QApplication::applicationVersion()));
 }
 
