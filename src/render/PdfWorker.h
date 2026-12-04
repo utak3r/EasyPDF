@@ -6,6 +6,7 @@
 #include <QSizeF>
 #include <QString>
 #include <QThread>
+#include <QtGlobal>
 
 class PdfWorker final : public QObject {
     Q_OBJECT
@@ -25,11 +26,17 @@ public:
     void setPendingRenders(const QList<int>& pageIndices, double scale, double devicePixelRatio);
     void clearPendingRenders();
 
+    // Replaces any queued (not yet started) thumbnail requests in top-to-bottom
+    // FIFO order. Main page renders always run first.
+    void setPendingThumbnails(const QList<int>& pageIndices, int maxWidthPx, double devicePixelRatio, quint64 generation);
+    void clearPendingThumbnails();
+
 signals:
     void documentOpened(const QString& filePath, const QList<QSizeF>& pageSizesPt, const QString& pdfVersion);
     void documentOpenFailed(const QString& errorMessage);
     void pageRendered(int pageIndex, double scale, double devicePixelRatio, const QImage& image, qint64 elapsedMs);
     void pageRenderFailed(int pageIndex, const QString& errorMessage);
+    void thumbnailRendered(int pageIndex, double devicePixelRatio, const QImage& image, quint64 generation);
 
 private:
     class WorkerImpl;
