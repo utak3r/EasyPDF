@@ -42,8 +42,15 @@ add_executable(EasyPDF WIN32
     src/render/PdfWorker.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/ui/NavigationPanel.h
+    src/ui/NavigationPanel.cpp
     src/ui/PageViewport.h
     src/ui/PageViewport.cpp
+    src/ui/SidePanel.h
+    src/ui/SidePanel.cpp
+    src/ui/ToolsPanel.h
+    src/ui/ToolsPanel.cpp
+    src/ui/UiLayoutOptions.h
 )
 
 target_link_libraries(EasyPDF PRIVATE
