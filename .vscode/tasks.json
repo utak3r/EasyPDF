@@ -3,18 +3,15 @@
   "tasks": [
     {
       "label": "Build & Deploy Release",
-      "type": "shell",
-      "command": "powershell",
-      "args": [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        "${workspaceFolder}\\scripts\\deploy-release.ps1"
+      "type": "cmake",
+      "command": "build",
+      "targets": [
+        "deploy"
       ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
+      "args": [
+        "--config",
+        "Release"
+      ],
       "group": {
         "kind": "build",
         "isDefault": true
@@ -24,7 +21,8 @@
         "panel": "shared",
         "clear": true
       },
-      "problemMatcher": "$msCompile"
+      "problemMatcher": "$msCompile",
+      "detail": "Build EasyPDF and deploy all runtime files to ${workspaceFolder}/deploy"
     }
   ]
 }

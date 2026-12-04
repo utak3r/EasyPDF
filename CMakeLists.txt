@@ -113,3 +113,7 @@ endforeach()
 # Deploy Qt6 runtime DLLs
 include(DeployQt)
 easypdf_deploy_qt(EasyPDF)
+
+# Standalone deployment target (stages EasyPDF.exe + all runtime DLLs/plugins)
+set(EASYPDF_DEPLOY_DIR "${CMAKE_SOURCE_DIR}/deploy" CACHE PATH "Output directory for the deploy target")
+easypdf_add_deploy_target(EasyPDF "${EASYPDF_DEPLOY_DIR}")
