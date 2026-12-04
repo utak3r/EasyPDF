@@ -65,6 +65,34 @@ function(easypdf_add_deploy_target target deploy_dir)
         )
     endforeach()
 
+    foreach(_legal_file IN ITEMS LICENSE NOTICE)
+        if(EXISTS "${CMAKE_SOURCE_DIR}/${_legal_file}")
+            list(APPEND _deploy_commands
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${CMAKE_SOURCE_DIR}/${_legal_file}"
+                    "${deploy_dir}/${_legal_file}"
+            )
+        endif()
+    endforeach()
+
+    if(DEFINED EASYPDF_PDFIUM_ROOT)
+        if(EXISTS "${EASYPDF_PDFIUM_ROOT}/LICENSE")
+            list(APPEND _deploy_commands
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${deploy_dir}/THIRD_PARTY_LICENSES/pdfium"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${EASYPDF_PDFIUM_ROOT}/LICENSE"
+                    "${deploy_dir}/THIRD_PARTY_LICENSES/pdfium/LICENSE"
+            )
+        endif()
+        if(EXISTS "${EASYPDF_PDFIUM_ROOT}/licenses")
+            list(APPEND _deploy_commands
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    "${EASYPDF_PDFIUM_ROOT}/licenses"
+                    "${deploy_dir}/THIRD_PARTY_LICENSES/pdfium/licenses"
+            )
+        endif()
+    endif()
+
     if(WINDEPLOYQT_EXECUTABLE)
         list(APPEND _deploy_commands
             COMMAND "${WINDEPLOYQT_EXECUTABLE}"

@@ -22,6 +22,7 @@ set(PDFIUM_DIR "${CMAKE_SOURCE_DIR}/third_party/pdfium"
 )
 
 set(_pdfium_root "${PDFIUM_DIR}/chromium-${PDFIUM_VERSION}")
+set(EASYPDF_PDFIUM_ROOT "${_pdfium_root}")
 
 if(NOT EXISTS "${_pdfium_root}/include/fpdfview.h")
     set(_pdfium_archive "${CMAKE_BINARY_DIR}/downloads/pdfium-win-x64-chromium-${PDFIUM_VERSION}.tgz")
