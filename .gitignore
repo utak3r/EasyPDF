@@ -1,4 +1,6 @@
 build/
+build-release/
+deploy/
 out/
 third_party/pdfium/
 third_party/qpdf/
