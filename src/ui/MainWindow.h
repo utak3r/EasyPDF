@@ -7,6 +7,7 @@
 #include <QPointF>
 #include <QSizeF>
 #include <QString>
+#include <QtGlobal>
 
 #include <memory>
 #include <optional>
@@ -52,6 +53,7 @@ private slots:
     void onDocumentOpenFailed(const QString& errorMessage);
     void onPageRendered(int pageIndex, double scale, double devicePixelRatio, const QImage& image, qint64 elapsedMs);
     void onPageRenderFailed(int pageIndex, const QString& errorMessage);
+    void onThumbnailRendered(int pageIndex, double devicePixelRatio, const QImage& image, quint64 generation);
     void onFitWidthToggled(bool checked);
     void onFitPageToggled(bool checked);
 
@@ -76,12 +78,14 @@ private:
     void syncFitModeActions();
 
     void scheduleVisiblePages();
+    void scheduleVisibleThumbnails();
     void updateDocumentActions();
     void updateStatusBar(int pageIndex, qint64 lastRenderMs = -1);
 
     UiLayoutOptions m_layoutOptions;
     std::unique_ptr<easypdf::core::DocumentSession> m_session;
     std::unique_ptr<PageTileCache> m_cache;
+    std::unique_ptr<PageTileCache> m_thumbnailCache;
     std::unique_ptr<PdfWorker> m_worker;
 
     QSplitter* m_splitter = nullptr;
@@ -110,4 +114,6 @@ private:
     double m_zoomPercent = 100.0;
     bool m_applyingFitZoom = false;
     bool m_hasPendingRenders = false;
+    quint64 m_documentGeneration = 0;
+    bool m_hasPendingThumbnails = false;
 };

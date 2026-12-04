@@ -5,6 +5,7 @@
 #include "render/PdfWorker.h"
 #include "ui/NavigationPanel.h"
 #include "ui/PageViewport.h"
+#include "ui/ThumbnailModel.h"
 #include "ui/ToolsPanel.h"
 #include "ui/ViewerStatusBar.h"
 
@@ -28,11 +29,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <filesystem>
 
 namespace {
 
 constexpr double kBaseScale = 96.0 / 72.0;
+constexpr std::size_t kThumbnailCacheMaxBytes = 32ULL * 1024 * 1024;
 constexpr std::array<double, 13> kZoomSteps = {
     25.0, 33.0, 50.0, 67.0, 75.0, 90.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0, 400.0
 };
@@ -49,6 +52,7 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     , m_layoutOptions(layoutOptions)
     , m_session(std::make_unique<easypdf::core::DocumentSession>())
     , m_cache(std::make_unique<PageTileCache>())
+    , m_thumbnailCache(std::make_unique<PageTileCache>(kThumbnailCacheMaxBytes))
     , m_worker(std::make_unique<PdfWorker>())
     , m_zoomMode(layoutOptions.defaultZoomMode)
     , m_zoomPercent(std::clamp(layoutOptions.defaultZoomPercent, kMinZoomPercent, kMaxZoomPercent))
@@ -64,6 +68,7 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     connect(m_worker.get(), &PdfWorker::documentOpenFailed, this, &MainWindow::onDocumentOpenFailed);
     connect(m_worker.get(), &PdfWorker::pageRendered, this, &MainWindow::onPageRendered);
     connect(m_worker.get(), &PdfWorker::pageRenderFailed, this, &MainWindow::onPageRenderFailed);
+    connect(m_worker.get(), &PdfWorker::thumbnailRendered, this, &MainWindow::onThumbnailRendered);
 
     m_navigationPanel->setVisible(m_layoutOptions.showNavigationPanel);
     m_toolsPanel->setVisible(m_layoutOptions.showToolsPanel);
@@ -101,9 +106,13 @@ void MainWindow::openPdf(const QString& filePath)
         m_lastOpenDir = fileInfo.absolutePath();
     }
 
+    ++m_documentGeneration;
     m_worker->clearPendingRenders();
     m_hasPendingRenders = false;
     m_cache->clear();
+    m_worker->clearPendingThumbnails();
+    m_hasPendingThumbnails = false;
+    m_thumbnailCache->clear();
     m_currentPage = 0;
 
     m_session->reset(std::filesystem::path(filePath.toStdWString()));
@@ -122,10 +131,13 @@ void MainWindow::openPdf(const QString& filePath)
 
 void MainWindow::closeDocument()
 {
+    ++m_documentGeneration;
     m_pendingOpenPath.clear();
     m_worker->closeDocument();
     m_hasPendingRenders = false;
     m_cache->clear();
+    m_hasPendingThumbnails = false;
+    m_thumbnailCache->clear();
     m_session->reset({});
 
     m_currentPage = 0;
@@ -230,7 +242,8 @@ void MainWindow::onDocumentOpened(
         m_scrollArea->horizontalScrollBar()->setValue(0);
     }
 
-    m_navigationPanel->setDocumentOpen(true);
+    m_navigationPanel->setDocumentPages(pageSizesPt);
+    m_navigationPanel->setCurrentPage(m_currentPage);
     m_toolsPanel->setDocumentOpen(true);
     m_statusBar->setDocumentOpen(true, m_session->pageCount());
     m_statusBar->setCurrentPage(m_currentPage, m_session->pageCount());
@@ -238,6 +251,7 @@ void MainWindow::onDocumentOpened(
     updateStatusBar(m_currentPage);
     updateDocumentActions();
     scheduleVisiblePages();
+    scheduleVisibleThumbnails();
 }
 
 void MainWindow::onDocumentOpenFailed(const QString& errorMessage)
@@ -246,6 +260,11 @@ void MainWindow::onDocumentOpenFailed(const QString& errorMessage)
         return;
     }
     m_pendingOpenPath.clear();
+
+    ++m_documentGeneration;
+    m_worker->clearPendingThumbnails();
+    m_hasPendingThumbnails = false;
+    m_thumbnailCache->clear();
 
     m_session->reset({});
     m_currentPage = 0;
@@ -294,6 +313,25 @@ void MainWindow::onPageRenderFailed(int pageIndex, const QString& errorMessage)
 
     m_statusBar->setStatusText(
         QStringLiteral("Page %1: %2").arg(pageIndex + 1).arg(errorMessage));
+}
+
+void MainWindow::onThumbnailRendered(
+    int pageIndex,
+    double devicePixelRatio,
+    const QImage& image,
+    quint64 generation)
+{
+    if (!m_session->isOpen() || generation != m_documentGeneration) {
+        return;
+    }
+
+    m_thumbnailCache->insert(
+        PageCacheKey::make(
+            pageIndex,
+            static_cast<double>(ThumbnailModel::kRenderMaxWidthPx),
+            devicePixelRatio),
+        image);
+    m_navigationPanel->notifyThumbnailReady(pageIndex);
 }
 
 void MainWindow::onFitWidthToggled(bool checked)
@@ -437,7 +475,7 @@ void MainWindow::setupCentralWidgets()
     m_splitter = new QSplitter(Qt::Horizontal, this);
     m_splitter->setChildrenCollapsible(false);
 
-    m_navigationPanel = new NavigationPanel(m_splitter);
+    m_navigationPanel = new NavigationPanel(m_thumbnailCache.get(), m_splitter);
 
     m_viewport = new PageViewport(m_cache.get(), this);
     m_viewport->setMessage(emptyViewportMessage());
@@ -464,6 +502,12 @@ void MainWindow::setupCentralWidgets()
     connect(m_navigationPanel, &NavigationPanel::closeRequested, this, [this]() {
         m_toggleNavAction->setChecked(false);
     });
+    connect(m_navigationPanel, &NavigationPanel::pageSelected, this, &MainWindow::goToPage);
+    connect(
+        m_navigationPanel,
+        &NavigationPanel::thumbnailDemandChanged,
+        this,
+        &MainWindow::scheduleVisibleThumbnails);
     connect(m_toolsPanel, &ToolsPanel::closeRequested, this, [this]() {
         m_toggleToolsAction->setChecked(false);
     });
@@ -572,6 +616,7 @@ void MainWindow::goToPage(int pageIndex)
     }
 
     m_currentPage = clamped;
+    m_navigationPanel->setCurrentPage(m_currentPage);
     m_statusBar->setCurrentPage(m_currentPage, m_session->pageCount());
     updateStatusBar(m_currentPage);
     updateDocumentActions();
@@ -761,6 +806,7 @@ void MainWindow::scheduleVisiblePages()
 
     if (currentPage >= 0 && currentPage != m_currentPage) {
         m_currentPage = currentPage;
+        m_navigationPanel->setCurrentPage(m_currentPage);
         m_statusBar->setCurrentPage(m_currentPage, m_session->pageCount());
         updateStatusBar(m_currentPage);
         updateDocumentActions();
@@ -772,6 +818,30 @@ void MainWindow::scheduleVisiblePages()
     } else if (m_hasPendingRenders) {
         m_worker->clearPendingRenders();
         m_hasPendingRenders = false;
+    }
+}
+
+void MainWindow::scheduleVisibleThumbnails()
+{
+    if (!m_session->isOpen()) {
+        if (m_hasPendingThumbnails) {
+            m_worker->clearPendingThumbnails();
+            m_hasPendingThumbnails = false;
+        }
+        return;
+    }
+
+    const QList<int> needed = m_navigationPanel->neededThumbnailPages();
+    if (!needed.isEmpty()) {
+        m_worker->setPendingThumbnails(
+            needed,
+            ThumbnailModel::kRenderMaxWidthPx,
+            m_navigationPanel->thumbnailDevicePixelRatio(),
+            m_documentGeneration);
+        m_hasPendingThumbnails = true;
+    } else if (m_hasPendingThumbnails) {
+        m_worker->clearPendingThumbnails();
+        m_hasPendingThumbnails = false;
     }
 }
 
