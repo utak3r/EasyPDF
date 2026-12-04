@@ -1,0 +1,22 @@
+EasyPDF
+Copyright 2026 Piotr 'utak3r' Borys <piotr.borys@gmail.com>
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file for the full license text.
+
+Third-Party Software Notices:
+
+- Qt 6 (QtCore, QtGui, QtWidgets)
+  Licensed under the GNU Lesser General Public License v3.0 (LGPL-3.0-only).
+  Dynamically linked; source code is available from https://www.qt.io/
+
+- QPDF
+  Licensed under the Apache License, Version 2.0.
+  https://github.com/qpdf/qpdf
+
+- PDFium (via pdfium-binaries)
+  PDFium is licensed under the BSD-3-Clause License; pdfium-binaries packaging
+  is licensed under the MIT License. See third-party license notices bundled
+  with PDFium for its included components.
+  https://pdfium.googlesource.com/pdfium/
+  https://github.com/bblanchon/pdfium-binaries

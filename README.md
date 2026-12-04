@@ -2,7 +2,8 @@
 
 ![C++20](https://img.shields.io/badge/C++-20-blue)
 ![CMake 3.24+](https://img.shields.io/badge/CMake-3.24+-064F8C)
-![Qt612](https://img.shields.io/badge/Qt-6.12-blue)
+![Qt612](https://img.shields.io/badge/Qt-6.12-064F8C)
+[![License](https://img.shields.io/badge/License-Apache_2.0-yellow.svg)](LICENSE)
 
 
 # Easy PDF
@@ -59,4 +60,9 @@ Stages a standalone runnable copy of `EasyPDF.exe` along with PDFium, QPDF, and 
 ```powershell
 cmake --build build-release --target deploy
 ```
+
+# License
+
+EasyPDF is licensed under the **Apache License, Version 2.0** — see [LICENSE](LICENSE) and [NOTICE](NOTICE) for details and third-party attributions (Qt 6, QPDF, PDFium).
+
 
