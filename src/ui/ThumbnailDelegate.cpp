@@ -111,8 +111,14 @@ void ThumbnailDelegate::paint(
     const std::optional<QImage> img = m_model ? m_model->thumbnailForPage(index.row()) : std::nullopt;
     if (img.has_value() && !img->isNull()) {
         painter->fillRect(thumbRect, Qt::white);
+        const QSize fittedSize = img->size().scaled(thumbRect.size(), Qt::KeepAspectRatio);
+        const QRect drawRect(
+            thumbRect.left() + (thumbRect.width() - fittedSize.width()) / 2,
+            thumbRect.top() + (thumbRect.height() - fittedSize.height()) / 2,
+            fittedSize.width(),
+            fittedSize.height());
         painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
-        painter->drawImage(thumbRect, *img);
+        painter->drawImage(drawRect, *img);
     } else {
         painter->fillRect(thumbRect, QColor(246, 246, 246));
     }

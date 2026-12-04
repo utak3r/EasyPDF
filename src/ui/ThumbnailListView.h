@@ -3,9 +3,11 @@
 #include <QList>
 #include <QListView>
 #include <QSizeF>
+#include <QTimer>
 
 class PageTileCache;
-class QPaintEvent;
+class QEvent;
+class QMouseEvent;
 class QResizeEvent;
 class QShowEvent;
 class ThumbnailDelegate;
@@ -32,13 +34,17 @@ signals:
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void showEvent(QShowEvent* event) override;
-    void paintEvent(QPaintEvent* event) override;
+    void changeEvent(QEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
 
 private:
     void syncDevicePixelRatio();
+    void scheduleDemandUpdate() { m_demandTimer.start(); }
 
     ThumbnailModel* m_model = nullptr;
     ThumbnailDelegate* m_delegate = nullptr;
+    QTimer m_demandTimer;
     double m_lastDpr = 1.0;
     bool m_syncingCurrentPage = false;
+    bool m_suppressNextClick = false;
 };

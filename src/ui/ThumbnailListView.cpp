@@ -4,10 +4,11 @@
 #include "ui/ThumbnailModel.h"
 
 #include <QAbstractItemView>
+#include <QEvent>
 #include <QFrame>
 #include <QItemSelectionModel>
 #include <QModelIndex>
-#include <QPaintEvent>
+#include <QMouseEvent>
 #include <QRect>
 #include <QResizeEvent>
 #include <QScrollBar>
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace {
 constexpr int kThumbnailBufferPages = 3;
@@ -45,9 +47,13 @@ ThumbnailListView::ThumbnailListView(PageTileCache* cache, QWidget* parent)
     m_lastDpr = std::isfinite(rawDpr) ? std::max(1.0, rawDpr) : 1.0;
     m_model->setDevicePixelRatio(m_lastDpr);
 
+    m_demandTimer.setSingleShot(true);
+    m_demandTimer.setInterval(16);
+    connect(&m_demandTimer, &QTimer::timeout, this, &ThumbnailListView::demandChanged);
+
     if (QScrollBar* vbar = verticalScrollBar()) {
         connect(vbar, &QScrollBar::valueChanged, this, [this](int) {
-            emit demandChanged();
+            scheduleDemandUpdate();
         });
     }
 
@@ -64,6 +70,9 @@ ThumbnailListView::ThumbnailListView(PageTileCache* cache, QWidget* parent)
     }
 
     connect(this, &QAbstractItemView::clicked, this, [this](const QModelIndex& index) {
+        if (std::exchange(m_suppressNextClick, false)) {
+            return;
+        }
         if (!m_syncingCurrentPage && index.isValid()) {
             emit pageSelected(index.row());
         }
@@ -81,11 +90,12 @@ void ThumbnailListView::setDocumentPages(const QList<QSizeF>& pageSizesPt)
     m_syncingCurrentPage = false;
 
     syncDevicePixelRatio();
-    emit demandChanged();
+    scheduleDemandUpdate();
 }
 
 void ThumbnailListView::clear()
 {
+    m_demandTimer.stop();
     m_syncingCurrentPage = true;
     clearSelection();
     m_model->clear();
@@ -187,21 +197,32 @@ double ThumbnailListView::currentDevicePixelRatio() const noexcept
 void ThumbnailListView::resizeEvent(QResizeEvent* event)
 {
     QListView::resizeEvent(event);
-    scheduleDelayedItemsLayout();
-    emit demandChanged();
+    if (event && event->size().width() != event->oldSize().width()) {
+        scheduleDelayedItemsLayout();
+    }
+    scheduleDemandUpdate();
 }
 
 void ThumbnailListView::showEvent(QShowEvent* event)
 {
     QListView::showEvent(event);
     syncDevicePixelRatio();
-    emit demandChanged();
+    scheduleDemandUpdate();
 }
 
-void ThumbnailListView::paintEvent(QPaintEvent* event)
+void ThumbnailListView::changeEvent(QEvent* event)
 {
-    syncDevicePixelRatio();
-    QListView::paintEvent(event);
+    QListView::changeEvent(event);
+    if (event && event->type() == QEvent::DevicePixelRatioChange) {
+        syncDevicePixelRatio();
+    }
+}
+
+void ThumbnailListView::mousePressEvent(QMouseEvent* event)
+{
+    const QModelIndex prev = currentIndex();
+    QListView::mousePressEvent(event);
+    m_suppressNextClick = (currentIndex() != prev);
 }
 
 void ThumbnailListView::syncDevicePixelRatio()
@@ -213,5 +234,5 @@ void ThumbnailListView::syncDevicePixelRatio()
     }
     m_lastDpr = dpr;
     m_model->setDevicePixelRatio(dpr);
-    emit demandChanged();
+    scheduleDemandUpdate();
 }
