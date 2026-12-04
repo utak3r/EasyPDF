@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="midPageS" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FF5A6E"/>
+      <stop offset="100%" stop-color="#BE123C"/>
+    </linearGradient>
+    <linearGradient id="frontPageS" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F1F5F9"/>
+    </linearGradient>
+    <linearGradient id="foldCornerS" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#EF4444"/>
+      <stop offset="100%" stop-color="#B91C1C"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Back slate page (stronger fan for 16px/24px legibility) -->
+  <g transform="rotate(-13 128 142)">
+    <rect x="40" y="30" width="150" height="196" rx="22" fill="#64748B"/>
+  </g>
+
+  <!-- Middle crimson page -->
+  <g transform="rotate(-6 128 142)">
+    <rect x="52" y="26" width="152" height="200" rx="22" fill="url(#midPageS)"/>
+  </g>
+
+  <!-- Front white page with higher-contrast stroke -->
+  <path d="M84,20 H164 L222,78 V212 C222,224 212,234 200,234 H84 C72,234 62,224 62,212 V42 C62,30 72,20 84,20 Z"
+        fill="url(#frontPageS)" stroke="#94A3B8" stroke-width="6"/>
+
+  <!-- Larger crimson dog-ear fold -->
+  <path d="M164,20 V62 C164,71 171,78 180,78 H222 Z" fill="url(#foldCornerS)"/>
+
+  <!-- Two bold high-contrast bars (stays crisp at 16x16) -->
+  <rect x="90" y="114" width="102" height="24" rx="12" fill="#DC2626"/>
+  <rect x="90" y="160" width="76" height="22" rx="11" fill="#64748B"/>
+</svg>

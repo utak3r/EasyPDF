@@ -1,0 +1,11 @@
+<RCC>
+  <qresource prefix="/icons">
+    <file alias="EasyPDF_16.png">icons/EasyPDF_16.png</file>
+    <file alias="EasyPDF_24.png">icons/EasyPDF_24.png</file>
+    <file alias="EasyPDF_32.png">icons/EasyPDF_32.png</file>
+    <file alias="EasyPDF_48.png">icons/EasyPDF_48.png</file>
+    <file alias="EasyPDF_64.png">icons/EasyPDF_64.png</file>
+    <file alias="EasyPDF_128.png">icons/EasyPDF_128.png</file>
+    <file alias="EasyPDF_256.png">icons/EasyPDF_256.png</file>
+  </qresource>
+</RCC>
