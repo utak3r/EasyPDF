@@ -51,6 +51,8 @@ add_executable(EasyPDF WIN32
     src/ui/ToolsPanel.h
     src/ui/ToolsPanel.cpp
     src/ui/UiLayoutOptions.h
+    src/ui/ViewerStatusBar.h
+    src/ui/ViewerStatusBar.cpp
 )
 
 target_link_libraries(EasyPDF PRIVATE
