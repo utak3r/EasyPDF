@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -18,6 +19,7 @@
 namespace {
 
 constexpr int kMaxRenderDimension = 8192;
+constexpr int kMaxThumbnailPixelDim = 1024;
 constexpr std::int64_t kMaxBitmapBytes = 256LL * 1024 * 1024; // 256 MB (ARGB32)
 constexpr double kFallbackPageWidthPt = 612.0;
 constexpr double kFallbackPageHeightPt = 792.0;
@@ -26,6 +28,13 @@ struct RenderRequest {
     int pageIndex = 0;
     double scale = 1.0;
     double devicePixelRatio = 1.0;
+};
+
+struct ThumbnailRequest {
+    int pageIndex = 0;
+    int maxWidthPx = 200;
+    double devicePixelRatio = 1.0;
+    quint64 generation = 0;
 };
 
 struct FpdfDocDeleter {
@@ -105,7 +114,7 @@ public:
 
     void shutdown()
     {
-        clearPendingRenders();
+        clearAllPending();
         m_document.reset();
         m_file.reset();
         if (m_initialized) {
@@ -144,16 +153,52 @@ public:
         m_pending.clear();
     }
 
+    void setPendingThumbnails(const QList<int>& pageIndices, int maxWidthPx, double devicePixelRatio, quint64 generation)
+    {
+        bool shouldSchedule = false;
+        {
+            std::scoped_lock lock(m_queueMutex);
+            m_pendingThumbnails.clear();
+            for (const int idx : pageIndices) {
+                m_pendingThumbnails.push_back(ThumbnailRequest{idx, maxWidthPx, devicePixelRatio, generation});
+            }
+            if (!m_pendingThumbnails.empty() && !m_drainScheduled) {
+                m_drainScheduled = true;
+                shouldSchedule = true;
+            }
+        }
+
+        if (shouldSchedule) {
+            QMetaObject::invokeMethod(
+                this,
+                [this]() { processNextRender(); },
+                Qt::QueuedConnection);
+        }
+    }
+
+    void clearPendingThumbnails()
+    {
+        std::scoped_lock lock(m_queueMutex);
+        m_pendingThumbnails.clear();
+    }
+
+    void clearAllPending()
+    {
+        std::scoped_lock lock(m_queueMutex);
+        m_pending.clear();
+        m_pendingThumbnails.clear();
+    }
+
     void closeDocument()
     {
-        clearPendingRenders();
+        clearAllPending();
         m_document.reset();
         m_file.reset();
     }
 
     void openDocument(const QString& filePath)
     {
-        clearPendingRenders();
+        clearAllPending();
         m_document.reset();
         m_file.reset();
 
@@ -225,25 +270,38 @@ public:
 private:
     void processNextRender()
     {
-        std::optional<RenderRequest> req;
+        std::optional<RenderRequest> pageReq;
+        std::optional<ThumbnailRequest> thumbReq;
         {
             std::scoped_lock lock(m_queueMutex);
             if (!m_pending.empty()) {
-                // LIFO: pop the most urgent/recent request from the back.
-                req = m_pending.back();
+                // LIFO: pop the most urgent/recent main-page request from the back.
+                pageReq = m_pending.back();
                 m_pending.pop_back();
+            } else if (!m_pendingThumbnails.empty()) {
+                // FIFO: pop thumbnails top-to-bottom only when no main-page renders are queued.
+                thumbReq = m_pendingThumbnails.front();
+                m_pendingThumbnails.pop_front();
             } else {
                 m_drainScheduled = false;
                 return;
             }
         }
 
-        renderPage(req->pageIndex, req->scale, req->devicePixelRatio);
+        if (pageReq.has_value()) {
+            renderPage(pageReq->pageIndex, pageReq->scale, pageReq->devicePixelRatio);
+        } else if (thumbReq.has_value()) {
+            renderThumbnail(
+                thumbReq->pageIndex,
+                thumbReq->maxWidthPx,
+                thumbReq->devicePixelRatio,
+                thumbReq->generation);
+        }
 
         bool hasMore = false;
         {
             std::scoped_lock lock(m_queueMutex);
-            hasMore = !m_pending.empty();
+            hasMore = !m_pending.empty() || !m_pendingThumbnails.empty();
             if (!hasMore) {
                 m_drainScheduled = false;
             }
@@ -352,11 +410,79 @@ private:
         emit m_owner->pageRendered(pageIndex, scale, devicePixelRatio, image, timer.elapsed());
     }
 
+    void renderThumbnail(int pageIndex, int maxWidthPx, double devicePixelRatio, quint64 generation)
+    {
+        if (!m_document) {
+            return;
+        }
+
+        UniqueFpdfPage page(FPDF_LoadPage(m_document.get(), pageIndex));
+        if (!page) {
+            return;
+        }
+
+        const double pageWidthPt = FPDF_GetPageWidthF(page.get());
+        const double pageHeightPt = FPDF_GetPageHeightF(page.get());
+        if (!std::isfinite(pageWidthPt) || !std::isfinite(pageHeightPt)
+            || pageWidthPt <= 0.0 || pageHeightPt <= 0.0) {
+            return;
+        }
+
+        const double clampedDpr = std::isfinite(devicePixelRatio) ? std::max(1.0, devicePixelRatio) : 1.0;
+        const double targetWidth = std::clamp(
+            static_cast<double>(std::max(1, maxWidthPx)) * clampedDpr,
+            1.0,
+            static_cast<double>(kMaxThumbnailPixelDim));
+        double scale = targetWidth / pageWidthPt;
+
+        const double maxHeight = std::min(targetWidth * 2.0, static_cast<double>(kMaxThumbnailPixelDim));
+        if (pageHeightPt * scale > maxHeight) {
+            scale = maxHeight / pageHeightPt;
+        }
+
+        const int pixelWidth = static_cast<int>(
+            std::clamp<std::int64_t>(
+                std::llround(pageWidthPt * scale), 1, kMaxThumbnailPixelDim));
+        const int pixelHeight = static_cast<int>(
+            std::clamp<std::int64_t>(
+                std::llround(pageHeightPt * scale), 1, kMaxThumbnailPixelDim));
+
+        QImage image(pixelWidth, pixelHeight, QImage::Format_ARGB32_Premultiplied);
+        if (image.isNull()) {
+            return;
+        }
+        image.fill(Qt::white);
+
+        UniqueFpdfBitmap bitmap(FPDFBitmap_CreateEx(
+            pixelWidth,
+            pixelHeight,
+            FPDFBitmap_BGRA,
+            image.bits(),
+            static_cast<int>(image.bytesPerLine())));
+        if (!bitmap) {
+            return;
+        }
+
+        FPDF_RenderPageBitmap(
+            bitmap.get(),
+            page.get(),
+            0,
+            0,
+            pixelWidth,
+            pixelHeight,
+            0,
+            FPDF_ANNOT);
+
+        image.setDevicePixelRatio(clampedDpr);
+        emit m_owner->thumbnailRendered(pageIndex, clampedDpr, image, generation);
+    }
+
     PdfWorker* m_owner = nullptr;
     bool m_initialized = false;
 
     std::mutex m_queueMutex;
     std::vector<RenderRequest> m_pending;
+    std::deque<ThumbnailRequest> m_pendingThumbnails;
     bool m_drainScheduled = false;
 
     // m_file and m_fileAccess must outlive m_document.
@@ -381,14 +507,14 @@ PdfWorker::PdfWorker(QObject* parent)
 
 PdfWorker::~PdfWorker()
 {
-    m_impl->clearPendingRenders();
+    m_impl->clearAllPending();
     m_thread.quit();
     m_thread.wait();
 }
 
 void PdfWorker::openDocument(const QString& filePath)
 {
-    m_impl->clearPendingRenders();
+    m_impl->clearAllPending();
     QMetaObject::invokeMethod(
         m_impl,
         [impl = m_impl, filePath]() { impl->openDocument(filePath); },
@@ -397,7 +523,7 @@ void PdfWorker::openDocument(const QString& filePath)
 
 void PdfWorker::closeDocument()
 {
-    m_impl->clearPendingRenders();
+    m_impl->clearAllPending();
     QMetaObject::invokeMethod(
         m_impl,
         [impl = m_impl]() { impl->closeDocument(); },
@@ -412,4 +538,14 @@ void PdfWorker::setPendingRenders(const QList<int>& pageIndices, double scale, d
 void PdfWorker::clearPendingRenders()
 {
     m_impl->clearPendingRenders();
+}
+
+void PdfWorker::setPendingThumbnails(const QList<int>& pageIndices, int maxWidthPx, double devicePixelRatio, quint64 generation)
+{
+    m_impl->setPendingThumbnails(pageIndices, maxWidthPx, devicePixelRatio, generation);
+}
+
+void PdfWorker::clearPendingThumbnails()
+{
+    m_impl->clearPendingThumbnails();
 }
