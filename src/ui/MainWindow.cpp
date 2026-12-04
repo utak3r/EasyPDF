@@ -19,6 +19,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
@@ -236,8 +237,7 @@ void MainWindow::onDocumentOpened(
     }
 
     {
-        const QSignalBlocker hBlocker(m_scrollArea->horizontalScrollBar());
-        const QSignalBlocker vBlocker(m_scrollArea->verticalScrollBar());
+        const QScopedValueRollback<bool> scrollGuard(m_suppressScrollScheduling, true);
         m_scrollArea->verticalScrollBar()->setValue(0);
         m_scrollArea->horizontalScrollBar()->setValue(0);
     }
@@ -513,10 +513,14 @@ void MainWindow::setupCentralWidgets()
     });
 
     connect(m_scrollArea->verticalScrollBar(), &QScrollBar::valueChanged, this, [this]() {
-        scheduleVisiblePages();
+        if (!m_suppressScrollScheduling) {
+            scheduleVisiblePages();
+        }
     });
     connect(m_scrollArea->horizontalScrollBar(), &QScrollBar::valueChanged, this, [this]() {
-        scheduleVisiblePages();
+        if (!m_suppressScrollScheduling) {
+            scheduleVisiblePages();
+        }
     });
     connect(m_viewport, &PageViewport::devicePixelRatioChanged, this, [this](double) {
         scheduleVisiblePages();
@@ -611,7 +615,7 @@ void MainWindow::goToPage(int pageIndex)
 
     QScrollBar* vBar = m_scrollArea->verticalScrollBar();
     {
-        const QSignalBlocker blocker(vBar);
+        const QScopedValueRollback<bool> scrollGuard(m_suppressScrollScheduling, true);
         vBar->setValue(std::clamp(targetY, vBar->minimum(), vBar->maximum()));
     }
 
@@ -695,8 +699,7 @@ void MainWindow::applyScale(double newScale, const std::optional<QPointF>& viewp
     const double normY = oldHeight > 0 ? clampedDocY / static_cast<double>(oldHeight) : 0.0;
 
     {
-        const QSignalBlocker hBlocker(hBar);
-        const QSignalBlocker vBlocker(vBar);
+        const QScopedValueRollback<bool> scrollGuard(m_suppressScrollScheduling, true);
 
         m_viewport->setScale(newScale);
 

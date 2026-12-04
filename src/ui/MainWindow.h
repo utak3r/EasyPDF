@@ -113,6 +113,7 @@ private:
     ZoomMode m_zoomMode = ZoomMode::Custom;
     double m_zoomPercent = 100.0;
     bool m_applyingFitZoom = false;
+    bool m_suppressScrollScheduling = false;
     bool m_hasPendingRenders = false;
     quint64 m_documentGeneration = 0;
     bool m_hasPendingThumbnails = false;
