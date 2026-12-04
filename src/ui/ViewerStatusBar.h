@@ -62,5 +62,6 @@ private:
     bool m_committingInput = false;
     int m_currentPage = 0;
     int m_pageCount = 0;
+    ZoomMode m_zoomMode = ZoomMode::Custom;
     double m_zoomPercent = 100.0;
 };

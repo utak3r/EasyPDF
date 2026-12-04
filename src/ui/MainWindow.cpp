@@ -113,11 +113,13 @@ void MainWindow::openPdf(const QString& filePath)
     m_viewport->setMessage(tr("Loading %1...").arg(fileInfo.fileName()));
     m_statusBar->setStatusText(tr("Opening %1...").arg(filePath));
 
+    m_pendingOpenPath = filePath;
     m_worker->openDocument(filePath);
 }
 
 void MainWindow::closeDocument()
 {
+    m_pendingOpenPath.clear();
     m_worker->closeDocument();
     m_cache->clear();
     m_session->reset({});
@@ -143,7 +145,9 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == m_scrollArea->viewport()) {
         if (event->type() == QEvent::Resize) {
-            applyFitZoomIfActive();
+            if (!m_applyingFitZoom) {
+                applyFitZoomIfActive();
+            }
             scheduleVisiblePages();
         } else if (event->type() == QEvent::Wheel) {
             auto* wheelEvent = static_cast<QWheelEvent*>(event);
@@ -189,6 +193,11 @@ void MainWindow::onDocumentOpened(
     const QList<QSizeF>& pageSizesPt,
     const QString& pdfVersion)
 {
+    if (m_pendingOpenPath.isEmpty() || filePath != m_pendingOpenPath) {
+        return;
+    }
+    m_pendingOpenPath.clear();
+
     m_session->setMetadata(static_cast<int>(pageSizesPt.size()), pdfVersion.toStdString());
     setWindowTitle(QStringLiteral("%1 - EasyPDF").arg(QFileInfo(filePath).fileName()));
 
@@ -203,7 +212,9 @@ void MainWindow::onDocumentOpened(
     if (m_zoomMode != ZoomMode::Custom) {
         if (const auto fitPercent = computeFitZoomPercent(m_zoomMode); fitPercent.has_value()) {
             m_zoomPercent = *fitPercent;
+            m_applyingFitZoom = true;
             m_viewport->setScale(kBaseScale * (m_zoomPercent / 100.0));
+            m_applyingFitZoom = false;
         }
     }
 
@@ -226,8 +237,15 @@ void MainWindow::onDocumentOpened(
 
 void MainWindow::onDocumentOpenFailed(const QString& errorMessage)
 {
+    if (m_pendingOpenPath.isEmpty()) {
+        return;
+    }
+    m_pendingOpenPath.clear();
+
     m_session->reset({});
     m_currentPage = 0;
+    m_zoomMode = m_layoutOptions.defaultZoomMode;
+    m_zoomPercent = std::clamp(m_layoutOptions.defaultZoomPercent, kMinZoomPercent, kMaxZoomPercent);
 
     setWindowTitle(QStringLiteral("EasyPDF"));
     m_scrollArea->setWidgetResizable(true);
@@ -236,7 +254,9 @@ void MainWindow::onDocumentOpenFailed(const QString& errorMessage)
     m_navigationPanel->setDocumentOpen(false);
     m_toolsPanel->setDocumentOpen(false);
     m_statusBar->setDocumentOpen(false, 0);
+    m_statusBar->setZoomState(m_zoomPercent, m_zoomMode);
     m_statusBar->setStatusText(errorMessage);
+    syncFitModeActions();
     updateDocumentActions();
 }
 
@@ -478,7 +498,7 @@ void MainWindow::setupStatusBar()
 
 void MainWindow::setNavigationPanelVisible(bool visible)
 {
-    if (!visible && m_navigationPanel->isVisible()) {
+    if (!visible && !m_navigationPanel->isHidden()) {
         savePanelWidths();
     }
     m_layoutOptions.showNavigationPanel = visible;
@@ -490,7 +510,7 @@ void MainWindow::setNavigationPanelVisible(bool visible)
 
 void MainWindow::setToolsPanelVisible(bool visible)
 {
-    if (!visible && m_toolsPanel->isVisible()) {
+    if (!visible && !m_toolsPanel->isHidden()) {
         savePanelWidths();
     }
     m_layoutOptions.showToolsPanel = visible;
@@ -506,20 +526,20 @@ void MainWindow::savePanelWidths()
     if (sizes.size() != 3) {
         return;
     }
-    if (m_navigationPanel->isVisible() && sizes[0] > 0) {
+    if (!m_navigationPanel->isHidden() && sizes[0] > 0) {
         m_layoutOptions.navigationPanelWidth = sizes[0];
     }
-    if (m_toolsPanel->isVisible() && sizes[2] > 0) {
+    if (!m_toolsPanel->isHidden() && sizes[2] > 0) {
         m_layoutOptions.toolsPanelWidth = sizes[2];
     }
 }
 
 void MainWindow::applyPanelSizes()
 {
-    const int navWidth = m_navigationPanel->isVisible()
+    const int navWidth = !m_navigationPanel->isHidden()
         ? std::max(1, m_layoutOptions.navigationPanelWidth)
         : 0;
-    const int toolsWidth = m_toolsPanel->isVisible()
+    const int toolsWidth = !m_toolsPanel->isHidden()
         ? std::max(1, m_layoutOptions.toolsPanelWidth)
         : 0;
     const int totalWidth = m_splitter->width() > 0 ? m_splitter->width() : width();
@@ -614,12 +634,13 @@ void MainWindow::applyScale(double newScale, const std::optional<QPointF>& viewp
 
     const int oldWidth = m_viewport->width();
     const int oldHeight = m_viewport->height();
-    const double normX = oldWidth > 0
-        ? (static_cast<double>(hBar->value()) + anchor.x()) / static_cast<double>(oldWidth)
-        : 0.0;
-    const double normY = oldHeight > 0
-        ? (static_cast<double>(vBar->value()) + anchor.y()) / static_cast<double>(oldHeight)
-        : 0.0;
+    const QPointF docAnchor = anchor - QPointF(m_viewport->pos());
+    const double clampedDocX = std::clamp(
+        static_cast<double>(docAnchor.x()), 0.0, static_cast<double>(std::max(0, oldWidth)));
+    const double clampedDocY = std::clamp(
+        static_cast<double>(docAnchor.y()), 0.0, static_cast<double>(std::max(0, oldHeight)));
+    const double normX = oldWidth > 0 ? clampedDocX / static_cast<double>(oldWidth) : 0.0;
+    const double normY = oldHeight > 0 ? clampedDocY / static_cast<double>(oldHeight) : 0.0;
 
     {
         const QSignalBlocker hBlocker(hBar);
@@ -644,12 +665,14 @@ void MainWindow::applyScale(double newScale, const std::optional<QPointF>& viewp
 
 void MainWindow::applyFitZoomIfActive()
 {
-    if (m_zoomMode == ZoomMode::Custom || !m_session->isOpen()) {
+    if (m_applyingFitZoom || m_zoomMode == ZoomMode::Custom || !m_session->isOpen()) {
         return;
     }
 
     if (const auto fitPercent = computeFitZoomPercent(m_zoomMode); fitPercent.has_value()) {
+        m_applyingFitZoom = true;
         applyZoomPercent(*fitPercent);
+        m_applyingFitZoom = false;
     }
 }
 
@@ -661,20 +684,45 @@ std::optional<double> MainWindow::computeFitZoomPercent(ZoomMode mode) const
 
     const int pageIdx = std::clamp(m_currentPage, 0, m_viewport->pageCount() - 1);
     const QSizeF pagePt = m_viewport->pageSizePt(pageIdx);
-    const qreal padding = 2.0 * PageViewport::canvasPadding();
-    const qreal availW = static_cast<qreal>(m_scrollArea->viewport()->width()) - padding;
-    const qreal availH = static_cast<qreal>(m_scrollArea->viewport()->height()) - padding;
-
-    if (availW <= 0.0 || pagePt.width() <= 0.0) {
+    if (pagePt.width() <= 0.0 || (mode == ZoomMode::FitPage && pagePt.height() <= 0.0)) {
         return std::nullopt;
     }
 
-    double scale = availW / pagePt.width();
-    if (mode == ZoomMode::FitPage) {
-        if (availH <= 0.0 || pagePt.height() <= 0.0) {
-            return std::nullopt;
+    const QSize maxVp = m_scrollArea->maximumViewportSize();
+    const QSize vpSize = (maxVp.width() > 0 && maxVp.height() > 0)
+        ? maxVp
+        : m_scrollArea->viewport()->size();
+    const qreal padding = 2.0 * PageViewport::canvasPadding();
+    const qreal fullAvailW = static_cast<qreal>(vpSize.width()) - padding;
+    const qreal fullAvailH = static_cast<qreal>(vpSize.height()) - padding;
+
+    if (fullAvailW <= 0.0 || (mode == ZoomMode::FitPage && fullAvailH <= 0.0)) {
+        return kMinZoomPercent;
+    }
+
+    qreal availW = fullAvailW;
+    const int vScrollW = std::max(0, m_scrollArea->verticalScrollBar()->sizeHint().width());
+
+    double scale = 0.0;
+    if (mode == ZoomMode::FitWidth) {
+        const double tentativeScale = availW / pagePt.width();
+        const bool needsVScroll = (m_viewport->pageCount() > 1)
+            || (pagePt.height() * tentativeScale + padding > static_cast<qreal>(vpSize.height()));
+        if (needsVScroll) {
+            availW -= static_cast<qreal>(vScrollW);
+            if (availW <= 0.0) {
+                return kMinZoomPercent;
+            }
         }
-        scale = std::min(scale, availH / pagePt.height());
+        scale = availW / pagePt.width();
+    } else {
+        if (m_viewport->pageCount() > 1) {
+            availW -= static_cast<qreal>(vScrollW);
+            if (availW <= 0.0) {
+                return kMinZoomPercent;
+            }
+        }
+        scale = std::min(availW / pagePt.width(), fullAvailH / pagePt.height());
     }
 
     const double percent = (scale / kBaseScale) * 100.0;

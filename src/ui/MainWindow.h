@@ -104,7 +104,9 @@ private:
     QAction* m_toggleToolsAction = nullptr;
 
     QString m_lastOpenDir;
+    QString m_pendingOpenPath;
     int m_currentPage = 0;
     ZoomMode m_zoomMode = ZoomMode::Custom;
     double m_zoomPercent = 100.0;
+    bool m_applyingFitZoom = false;
 };

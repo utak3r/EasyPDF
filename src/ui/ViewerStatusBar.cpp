@@ -206,8 +206,9 @@ void ViewerStatusBar::setCurrentPage(int pageIndex, int pageCount)
     updatePageControls();
 }
 
-void ViewerStatusBar::setZoomState(double zoomPercent, ZoomMode)
+void ViewerStatusBar::setZoomState(double zoomPercent, ZoomMode mode)
 {
+    m_zoomMode = mode;
     if (std::isfinite(zoomPercent)) {
         m_zoomPercent = std::clamp(zoomPercent, kMinZoomPercent, kMaxZoomPercent);
     }
@@ -229,7 +230,11 @@ bool ViewerStatusBar::eventFilter(QObject* watched, QEvent* event)
         if (watched == m_pageEdit) {
             commitPageInput();
         } else if (watched == m_zoomCombo->lineEdit()) {
-            commitZoomText(m_zoomCombo->currentText());
+            if (QLineEdit* comboEdit = m_zoomCombo->lineEdit(); comboEdit != nullptr && comboEdit->isModified()) {
+                commitZoomText(m_zoomCombo->currentText());
+            } else {
+                updateZoomText();
+            }
         }
     }
     return QObject::eventFilter(watched, event);
@@ -286,9 +291,12 @@ void ViewerStatusBar::commitZoomText(const QString& rawText)
     const double clamped = std::clamp(parsed, kMinZoomPercent, kMaxZoomPercent);
     m_updatingWidgets = true;
     m_zoomCombo->setCurrentText(formatZoomPercent(clamped));
+    if (QLineEdit* comboEdit = m_zoomCombo->lineEdit(); comboEdit != nullptr) {
+        comboEdit->setModified(false);
+    }
     m_updatingWidgets = false;
 
-    if (std::abs(clamped - m_zoomPercent) >= 0.01) {
+    if (m_zoomMode != ZoomMode::Custom || std::abs(clamped - m_zoomPercent) >= 0.01) {
         m_committingInput = true;
         emit zoomPercentRequested(clamped);
         m_committingInput = false;
@@ -318,5 +326,8 @@ void ViewerStatusBar::updateZoomText()
 {
     m_updatingWidgets = true;
     m_zoomCombo->setCurrentText(formatZoomPercent(m_zoomPercent));
+    if (QLineEdit* comboEdit = m_zoomCombo->lineEdit(); comboEdit != nullptr) {
+        comboEdit->setModified(false);
+    }
     m_updatingWidgets = false;
 }
