@@ -2,12 +2,19 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QIcon>
 
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("EasyPDF"));
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+
+    QIcon appIcon;
+    for (const int size : {16, 24, 32, 48, 64, 128, 256}) {
+        appIcon.addFile(QStringLiteral(":/icons/EasyPDF_%1.png").arg(size), QSize(size, size));
+    }
+    app.setWindowIcon(appIcon);
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Fast Qt6 + PDFium + QPDF viewer"));

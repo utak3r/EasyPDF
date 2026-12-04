@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
@@ -59,6 +60,8 @@ add_executable(EasyPDF WIN32
     src/ui/UiLayoutOptions.h
     src/ui/ViewerStatusBar.h
     src/ui/ViewerStatusBar.cpp
+    resources/resources.qrc
+    resources/EasyPDF.rc
 )
 
 target_link_libraries(EasyPDF PRIVATE
