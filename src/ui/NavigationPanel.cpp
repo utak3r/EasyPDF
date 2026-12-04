@@ -79,7 +79,6 @@ void NavigationPanel::setDocumentPages(const QList<QSizeF>& pageSizesPt)
     m_thumbnailView->setDocumentPages(pageSizesPt);
     m_pagesStack->setCurrentWidget(m_thumbnailView);
     m_contentsPlaceholder->setText(tr("No table of contents available."));
-    emit thumbnailDemandChanged();
 }
 
 void NavigationPanel::setCurrentPage(int pageIndex)

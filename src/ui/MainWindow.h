@@ -77,7 +77,7 @@ private:
     std::optional<double> computeFitZoomPercent(ZoomMode mode) const;
     void syncFitModeActions();
 
-    void scheduleVisiblePages();
+    void scheduleVisiblePages(bool updateCurrentPage = true);
     void scheduleVisibleThumbnails();
     void updateDocumentActions();
     void updateStatusBar(int pageIndex, qint64 lastRenderMs = -1);

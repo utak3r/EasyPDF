@@ -251,7 +251,6 @@ void MainWindow::onDocumentOpened(
     updateStatusBar(m_currentPage);
     updateDocumentActions();
     scheduleVisiblePages();
-    scheduleVisibleThumbnails();
 }
 
 void MainWindow::onDocumentOpenFailed(const QString& errorMessage)
@@ -624,7 +623,7 @@ void MainWindow::goToPage(int pageIndex)
     m_statusBar->setCurrentPage(m_currentPage, m_session->pageCount());
     updateStatusBar(m_currentPage);
     updateDocumentActions();
-    scheduleVisiblePages();
+    scheduleVisiblePages(false);
 }
 
 void MainWindow::zoomIn(const std::optional<QPointF>& viewportAnchor)
@@ -792,7 +791,7 @@ void MainWindow::syncFitModeActions()
     m_fitPageAction->setChecked(m_zoomMode == ZoomMode::FitPage);
 }
 
-void MainWindow::scheduleVisiblePages()
+void MainWindow::scheduleVisiblePages(bool updateCurrentPage)
 {
     if (!m_session->isOpen()) {
         return;
@@ -807,7 +806,7 @@ void MainWindow::scheduleVisiblePages()
     int currentPage = m_currentPage;
     const QList<int> needed = m_viewport->neededPagesForRect(visibleRect, &currentPage);
 
-    if (currentPage >= 0 && currentPage != m_currentPage) {
+    if (updateCurrentPage && currentPage >= 0 && currentPage != m_currentPage) {
         m_currentPage = currentPage;
         m_navigationPanel->setCurrentPage(m_currentPage);
         m_statusBar->setCurrentPage(m_currentPage, m_session->pageCount());
