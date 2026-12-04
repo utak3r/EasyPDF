@@ -36,6 +36,8 @@ target_link_libraries(EasyPDFCore PRIVATE
 # Application target
 add_executable(EasyPDF WIN32
     src/main.cpp
+    src/render/PageTileCache.h
+    src/render/PageTileCache.cpp
     src/render/PdfWorker.h
     src/render/PdfWorker.cpp
     src/ui/MainWindow.h

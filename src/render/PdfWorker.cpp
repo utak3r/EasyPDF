@@ -11,11 +11,22 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <vector>
 
 namespace {
 
 constexpr int kMaxRenderDimension = 8192;
 constexpr std::int64_t kMaxBitmapBytes = 256LL * 1024 * 1024; // 256 MB (ARGB32)
+constexpr double kFallbackPageWidthPt = 612.0;
+constexpr double kFallbackPageHeightPt = 792.0;
+
+struct RenderRequest {
+    int pageIndex = 0;
+    double scale = 1.0;
+    double devicePixelRatio = 1.0;
+};
 
 struct FpdfDocDeleter {
     void operator()(FPDF_DOCUMENT doc) const noexcept { FPDF_CloseDocument(doc); }
@@ -94,6 +105,7 @@ public:
 
     void shutdown()
     {
+        clearPendingRenders();
         m_document.reset();
         m_file.reset();
         if (m_initialized) {
@@ -102,8 +114,39 @@ public:
         }
     }
 
+    void setPendingRenders(const QList<int>& pageIndices, double scale, double devicePixelRatio)
+    {
+        bool shouldSchedule = false;
+        {
+            std::scoped_lock lock(m_queueMutex);
+            m_pending.clear();
+            m_pending.reserve(static_cast<std::size_t>(pageIndices.size()));
+            for (const int idx : pageIndices) {
+                m_pending.push_back(RenderRequest{idx, scale, devicePixelRatio});
+            }
+            if (!m_pending.empty() && !m_drainScheduled) {
+                m_drainScheduled = true;
+                shouldSchedule = true;
+            }
+        }
+
+        if (shouldSchedule) {
+            QMetaObject::invokeMethod(
+                this,
+                [this]() { processNextRender(); },
+                Qt::QueuedConnection);
+        }
+    }
+
+    void clearPendingRenders()
+    {
+        std::scoped_lock lock(m_queueMutex);
+        m_pending.clear();
+    }
+
     void openDocument(const QString& filePath)
     {
+        clearPendingRenders();
         m_document.reset();
         m_file.reset();
 
@@ -150,13 +193,61 @@ public:
             return;
         }
 
+        QList<QSizeF> pageSizesPt;
+        pageSizesPt.reserve(pageCount);
+        for (int i = 0; i < pageCount; ++i) {
+            FS_SIZEF size{};
+            if (FPDF_GetPageSizeByIndexF(m_document.get(), i, &size)
+                && std::isfinite(size.width) && std::isfinite(size.height)
+                && size.width > 0.0f && size.height > 0.0f) {
+                pageSizesPt.emplace_back(static_cast<double>(size.width), static_cast<double>(size.height));
+            } else {
+                pageSizesPt.emplace_back(kFallbackPageWidthPt, kFallbackPageHeightPt);
+            }
+        }
+
         QString pdfVersion = QStringLiteral("unknown");
         int rawVersion = 0;
         if (FPDF_GetFileVersion(m_document.get(), &rawVersion) && rawVersion > 0) {
             pdfVersion = QStringLiteral("%1.%2").arg(rawVersion / 10).arg(rawVersion % 10);
         }
 
-        emit m_owner->documentOpened(filePath, pageCount, pdfVersion);
+        emit m_owner->documentOpened(filePath, pageSizesPt, pdfVersion);
+    }
+
+private:
+    void processNextRender()
+    {
+        std::optional<RenderRequest> req;
+        {
+            std::scoped_lock lock(m_queueMutex);
+            if (!m_pending.empty()) {
+                // LIFO: pop the most urgent/recent request from the back.
+                req = m_pending.back();
+                m_pending.pop_back();
+            } else {
+                m_drainScheduled = false;
+                return;
+            }
+        }
+
+        renderPage(req->pageIndex, req->scale, req->devicePixelRatio);
+
+        bool hasMore = false;
+        {
+            std::scoped_lock lock(m_queueMutex);
+            hasMore = !m_pending.empty();
+            if (!hasMore) {
+                m_drainScheduled = false;
+            }
+        }
+
+        if (hasMore) {
+            QMetaObject::invokeMethod(
+                this,
+                [this]() { processNextRender(); },
+                Qt::QueuedConnection);
+        }
     }
 
     void renderPage(int pageIndex, double scale, double devicePixelRatio)
@@ -251,12 +342,16 @@ public:
             FPDF_ANNOT | FPDF_LCD_TEXT);
 
         image.setDevicePixelRatio(devicePixelRatio);
-        emit m_owner->pageRendered(pageIndex, image, pageWidthPt, pageHeightPt, timer.elapsed());
+        emit m_owner->pageRendered(pageIndex, scale, devicePixelRatio, image, timer.elapsed());
     }
 
-private:
     PdfWorker* m_owner = nullptr;
     bool m_initialized = false;
+
+    std::mutex m_queueMutex;
+    std::vector<RenderRequest> m_pending;
+    bool m_drainScheduled = false;
+
     // m_file and m_fileAccess must outlive m_document.
     std::unique_ptr<QFile> m_file;
     FPDF_FILEACCESS m_fileAccess{};
@@ -279,24 +374,26 @@ PdfWorker::PdfWorker(QObject* parent)
 
 PdfWorker::~PdfWorker()
 {
+    m_impl->clearPendingRenders();
     m_thread.quit();
     m_thread.wait();
 }
 
 void PdfWorker::openDocument(const QString& filePath)
 {
+    m_impl->clearPendingRenders();
     QMetaObject::invokeMethod(
         m_impl,
         [impl = m_impl, filePath]() { impl->openDocument(filePath); },
         Qt::QueuedConnection);
 }
 
-void PdfWorker::requestPageRender(int pageIndex, double scale, double devicePixelRatio)
+void PdfWorker::setPendingRenders(const QList<int>& pageIndices, double scale, double devicePixelRatio)
 {
-    QMetaObject::invokeMethod(
-        m_impl,
-        [impl = m_impl, pageIndex, scale, devicePixelRatio]() {
-            impl->renderPage(pageIndex, scale, devicePixelRatio);
-        },
-        Qt::QueuedConnection);
+    m_impl->setPendingRenders(pageIndices, scale, devicePixelRatio);
+}
+
+void PdfWorker::clearPendingRenders()
+{
+    m_impl->clearPendingRenders();
 }

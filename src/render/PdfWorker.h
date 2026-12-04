@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QImage>
+#include <QList>
 #include <QObject>
+#include <QSizeF>
 #include <QString>
 #include <QThread>
 
@@ -16,12 +18,16 @@ public:
     PdfWorker& operator=(const PdfWorker&) = delete;
 
     void openDocument(const QString& filePath);
-    void requestPageRender(int pageIndex, double scale, double devicePixelRatio);
+
+    // Replaces any queued (not yet started) render requests with the given
+    // page list in LIFO priority order (last element renders first).
+    void setPendingRenders(const QList<int>& pageIndices, double scale, double devicePixelRatio);
+    void clearPendingRenders();
 
 signals:
-    void documentOpened(const QString& filePath, int pageCount, const QString& pdfVersion);
+    void documentOpened(const QString& filePath, const QList<QSizeF>& pageSizesPt, const QString& pdfVersion);
     void documentOpenFailed(const QString& errorMessage);
-    void pageRendered(int pageIndex, const QImage& image, double pageWidthPt, double pageHeightPt, qint64 elapsedMs);
+    void pageRendered(int pageIndex, double scale, double devicePixelRatio, const QImage& image, qint64 elapsedMs);
     void pageRenderFailed(int pageIndex, const QString& errorMessage);
 
 private:
