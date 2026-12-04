@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIntValidator>
@@ -71,6 +72,7 @@ ViewerStatusBar::ViewerStatusBar(
     QObject* parent)
     : QObject(parent)
 {
+    Q_ASSERT(statusBar != nullptr);
     statusBar->setSizeGripEnabled(false);
 
     // Left container: panel toggles + status text
@@ -106,12 +108,8 @@ ViewerStatusBar::ViewerStatusBar(
     m_pageEdit->setFixedSize(44, 20);
     m_pageEdit->setAlignment(Qt::AlignCenter);
     m_pageEdit->setValidator(new QIntValidator(1, 999999, m_pageEdit));
+    m_pageEdit->installEventFilter(this);
     connect(m_pageEdit, &QLineEdit::returnPressed, this, &ViewerStatusBar::commitPageInput);
-    connect(m_pageEdit, &QLineEdit::editingFinished, this, [this]() {
-        if (!m_pageEdit->hasFocus()) {
-            commitPageInput();
-        }
-    });
     rightLayout->addWidget(m_pageEdit);
 
     m_pageTotalLabel = new QLabel(QStringLiteral("/ \u2014"), rightContainer);
@@ -152,6 +150,7 @@ ViewerStatusBar::ViewerStatusBar(
     m_zoomCombo->setCurrentText(formatZoomPercent(m_zoomPercent));
     connect(m_zoomCombo, &QComboBox::textActivated, this, &ViewerStatusBar::commitZoomText);
     if (QLineEdit* comboEdit = m_zoomCombo->lineEdit(); comboEdit != nullptr) {
+        comboEdit->installEventFilter(this);
         connect(comboEdit, &QLineEdit::returnPressed, this, [this]() {
             commitZoomText(m_zoomCombo->currentText());
         });
@@ -207,9 +206,8 @@ void ViewerStatusBar::setCurrentPage(int pageIndex, int pageCount)
     updatePageControls();
 }
 
-void ViewerStatusBar::setZoomState(double zoomPercent, ZoomMode mode)
+void ViewerStatusBar::setZoomState(double zoomPercent, ZoomMode)
 {
-    m_zoomMode = mode;
     if (std::isfinite(zoomPercent)) {
         m_zoomPercent = std::clamp(zoomPercent, kMinZoomPercent, kMaxZoomPercent);
     }
@@ -225,15 +223,27 @@ void ViewerStatusBar::focusPageInput()
     m_pageEdit->selectAll();
 }
 
+bool ViewerStatusBar::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::FocusOut) {
+        if (watched == m_pageEdit) {
+            commitPageInput();
+        } else if (watched == m_zoomCombo->lineEdit()) {
+            commitZoomText(m_zoomCombo->currentText());
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
 void ViewerStatusBar::commitPageInput()
 {
-    if (m_updatingWidgets || !m_documentOpen || m_pageCount <= 0) {
+    if (m_updatingWidgets || m_committingInput || !m_documentOpen || m_pageCount <= 0) {
         return;
     }
 
     bool ok = false;
     const int parsed = m_pageEdit->text().trimmed().toInt(&ok);
-    if (!ok) {
+    if (!ok || parsed < 1) {
         m_updatingWidgets = true;
         m_pageEdit->setText(QString::number(m_currentPage + 1));
         m_updatingWidgets = false;
@@ -248,13 +258,15 @@ void ViewerStatusBar::commitPageInput()
     m_updatingWidgets = false;
 
     if (targetIndex != m_currentPage) {
+        m_committingInput = true;
         emit goToPageRequested(targetIndex);
+        m_committingInput = false;
     }
 }
 
 void ViewerStatusBar::commitZoomText(const QString& rawText)
 {
-    if (m_updatingWidgets || !m_documentOpen) {
+    if (m_updatingWidgets || m_committingInput || !m_documentOpen) {
         return;
     }
 
@@ -276,7 +288,11 @@ void ViewerStatusBar::commitZoomText(const QString& rawText)
     m_zoomCombo->setCurrentText(formatZoomPercent(clamped));
     m_updatingWidgets = false;
 
-    emit zoomPercentRequested(clamped);
+    if (std::abs(clamped - m_zoomPercent) >= 0.01) {
+        m_committingInput = true;
+        emit zoomPercentRequested(clamped);
+        m_committingInput = false;
+    }
 }
 
 void ViewerStatusBar::updatePageControls()

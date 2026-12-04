@@ -7,6 +7,7 @@
 
 class QAction;
 class QComboBox;
+class QEvent;
 class QLabel;
 class QLineEdit;
 class QStatusBar;
@@ -38,6 +39,9 @@ signals:
     void zoomOutRequested();
     void zoomPercentRequested(double zoomPercent);
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void commitPageInput();
     void commitZoomText(const QString& rawText);
@@ -55,8 +59,8 @@ private:
 
     bool m_documentOpen = false;
     bool m_updatingWidgets = false;
+    bool m_committingInput = false;
     int m_currentPage = 0;
     int m_pageCount = 0;
     double m_zoomPercent = 100.0;
-    ZoomMode m_zoomMode = ZoomMode::Custom;
 };
