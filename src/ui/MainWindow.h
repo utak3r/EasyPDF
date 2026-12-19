@@ -87,6 +87,7 @@ private:
     void setToolsPanelVisible(bool visible);
     void savePanelWidths();
     void applyPanelSizes();
+    void resetDocumentState(const QString& viewportMessage, const QString& statusText, bool resetZoomAndTitle);
 
     void goToPage(int pageIndex);
     void zoomIn(const std::optional<QPointF>& viewportAnchor = std::nullopt);

@@ -112,24 +112,11 @@ void MainWindow::openPdf(const QString& filePath)
         m_lastOpenDir = fileInfo.absolutePath();
     }
 
-    ++m_documentGeneration;
-    m_worker->clearPendingRenders();
-    m_hasPendingRenders = false;
-    m_cache->clear();
-    m_worker->clearPendingThumbnails();
-    m_hasPendingThumbnails = false;
-    m_thumbnailCache->clear();
-    m_currentPage = 0;
-
     m_session->reset(std::filesystem::path(filePath.toStdWString()));
-    m_navigationPanel->setDocumentOpen(false);
-    m_toolsPanel->setDocumentOpen(false);
-    m_statusBar->setDocumentOpen(false, 0);
-    updateDocumentActions();
-
-    m_scrollArea->setWidgetResizable(true);
-    m_viewport->setMessage(tr("Loading %1...").arg(fileInfo.fileName()));
-    m_statusBar->setStatusText(tr("Opening %1...").arg(filePath));
+    resetDocumentState(
+        tr("Loading %1...").arg(fileInfo.fileName()),
+        tr("Opening %1...").arg(filePath),
+        false);
 
     m_hasPendingOpen = true;
     m_worker->openDocument(filePath, m_documentGeneration);
@@ -137,30 +124,10 @@ void MainWindow::openPdf(const QString& filePath)
 
 void MainWindow::closeDocument()
 {
-    ++m_documentGeneration;
     m_hasPendingOpen = false;
     m_worker->closeDocument();
-    m_hasPendingRenders = false;
-    m_cache->clear();
-    m_hasPendingThumbnails = false;
-    m_thumbnailCache->clear();
     m_session->reset({});
-
-    m_currentPage = 0;
-    m_zoomMode = m_layoutOptions.defaultZoomMode;
-    m_zoomPercent = std::clamp(m_layoutOptions.defaultZoomPercent, kMinZoomPercent, kMaxZoomPercent);
-
-    setWindowTitle(QStringLiteral("EasyPDF"));
-    m_scrollArea->setWidgetResizable(true);
-    m_viewport->setMessage(emptyViewportMessage());
-
-    m_navigationPanel->setDocumentOpen(false);
-    m_toolsPanel->setDocumentOpen(false);
-    m_statusBar->setDocumentOpen(false, 0);
-    m_statusBar->setZoomState(m_zoomPercent, m_zoomMode);
-    m_statusBar->setStatusText(tr("Ready"));
-    syncFitModeActions();
-    updateDocumentActions();
+    resetDocumentState(emptyViewportMessage(), tr("Ready"), true);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
@@ -274,28 +241,8 @@ void MainWindow::onDocumentOpenFailed(const QString& errorMessage, quint64 gener
         return;
     }
     m_hasPendingOpen = false;
-
-    ++m_documentGeneration;
-    m_worker->clearPendingThumbnails();
-    m_hasPendingThumbnails = false;
-    m_thumbnailCache->clear();
-
     m_session->reset({});
-    m_currentPage = 0;
-    m_zoomMode = m_layoutOptions.defaultZoomMode;
-    m_zoomPercent = std::clamp(m_layoutOptions.defaultZoomPercent, kMinZoomPercent, kMaxZoomPercent);
-
-    setWindowTitle(QStringLiteral("EasyPDF"));
-    m_scrollArea->setWidgetResizable(true);
-    m_viewport->setMessage(errorMessage);
-
-    m_navigationPanel->setDocumentOpen(false);
-    m_toolsPanel->setDocumentOpen(false);
-    m_statusBar->setDocumentOpen(false, 0);
-    m_statusBar->setZoomState(m_zoomPercent, m_zoomMode);
-    m_statusBar->setStatusText(errorMessage);
-    syncFitModeActions();
-    updateDocumentActions();
+    resetDocumentState(errorMessage, errorMessage, true);
 }
 
 void MainWindow::onPageRendered(
@@ -674,6 +621,38 @@ void MainWindow::applyPanelSizes()
     const int totalWidth = m_splitter->width() > 0 ? m_splitter->width() : width();
     const int centerWidth = std::max(1, totalWidth - navWidth - toolsWidth);
     m_splitter->setSizes({navWidth, centerWidth, toolsWidth});
+}
+
+void MainWindow::resetDocumentState(
+    const QString& viewportMessage,
+    const QString& statusText,
+    bool resetZoomAndTitle)
+{
+    ++m_documentGeneration;
+    m_worker->clearPendingRenders();
+    m_hasPendingRenders = false;
+    m_cache->clear();
+    m_worker->clearPendingThumbnails();
+    m_hasPendingThumbnails = false;
+    m_thumbnailCache->clear();
+    m_currentPage = 0;
+
+    m_navigationPanel->setDocumentOpen(false);
+    m_toolsPanel->setDocumentOpen(false);
+    m_statusBar->setDocumentOpen(false, 0);
+
+    if (resetZoomAndTitle) {
+        m_zoomMode = m_layoutOptions.defaultZoomMode;
+        m_zoomPercent = std::clamp(m_layoutOptions.defaultZoomPercent, kMinZoomPercent, kMaxZoomPercent);
+        setWindowTitle(QStringLiteral("EasyPDF"));
+        m_statusBar->setZoomState(m_zoomPercent, m_zoomMode);
+        syncFitModeActions();
+    }
+
+    m_scrollArea->setWidgetResizable(true);
+    m_viewport->setMessage(viewportMessage);
+    m_statusBar->setStatusText(statusText);
+    updateDocumentActions();
 }
 
 void MainWindow::goToPage(int pageIndex)
