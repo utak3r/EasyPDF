@@ -326,9 +326,11 @@ void ViewerStatusBar::updatePageControls()
 void ViewerStatusBar::updateZoomText(bool force)
 {
     m_updatingWidgets = true;
-    if (force || !m_zoomCombo->hasFocus()) {
+    QLineEdit* comboEdit = m_zoomCombo->lineEdit();
+    const bool hasComboFocus = m_zoomCombo->hasFocus() || (comboEdit != nullptr && comboEdit->hasFocus());
+    if (force || !hasComboFocus) {
         m_zoomCombo->setCurrentText(formatZoomPercent(m_zoomPercent));
-        if (QLineEdit* comboEdit = m_zoomCombo->lineEdit(); comboEdit != nullptr) {
+        if (comboEdit != nullptr) {
             comboEdit->setModified(false);
         }
     }

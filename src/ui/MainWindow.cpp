@@ -713,6 +713,20 @@ void MainWindow::loadSettings()
             m_layoutOptions.toolsPanelWidth).toInt(),
         1,
         maxPanelWidth);
+
+    if (m_layoutOptions.showNavigationPanel && m_layoutOptions.showToolsPanel) {
+        const int maxTotalWidth = std::max(2, width() - 200);
+        const int totalPanelWidth = m_layoutOptions.navigationPanelWidth + m_layoutOptions.toolsPanelWidth;
+        if (totalPanelWidth > maxTotalWidth) {
+            const double scale = static_cast<double>(maxTotalWidth) / static_cast<double>(totalPanelWidth);
+            m_layoutOptions.navigationPanelWidth = std::max(
+                1,
+                static_cast<int>(std::round(m_layoutOptions.navigationPanelWidth * scale)));
+            m_layoutOptions.toolsPanelWidth = std::max(
+                1,
+                maxTotalWidth - m_layoutOptions.navigationPanelWidth);
+        }
+    }
 }
 
 void MainWindow::saveSettings()
