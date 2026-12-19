@@ -14,6 +14,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -73,6 +74,7 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     connect(m_worker.get(), &PdfWorker::pageRendered, this, &MainWindow::onPageRendered);
     connect(m_worker.get(), &PdfWorker::pageRenderFailed, this, &MainWindow::onPageRenderFailed);
     connect(m_worker.get(), &PdfWorker::thumbnailRendered, this, &MainWindow::onThumbnailRendered);
+    connect(m_worker.get(), &PdfWorker::pageTextReady, this, &MainWindow::onPageTextReady);
 
     m_navigationPanel->setVisible(m_layoutOptions.showNavigationPanel);
     m_toolsPanel->setVisible(m_layoutOptions.showToolsPanel);
@@ -338,6 +340,34 @@ void MainWindow::onThumbnailRendered(
     m_navigationPanel->notifyThumbnailReady(pageIndex);
 }
 
+void MainWindow::onPageTextReady(int pageIndex, const PageText& pageText, quint64 generation)
+{
+    if (!m_session->isOpen() || generation != m_documentGeneration) {
+        return;
+    }
+    m_viewport->setPageText(pageIndex, pageText);
+}
+
+void MainWindow::onCopyRequested()
+{
+    const QString text = m_viewport->selectedText();
+    if (text.isEmpty()) {
+        return;
+    }
+    if (QClipboard* clipboard = QApplication::clipboard()) {
+        clipboard->setText(text);
+    }
+    m_statusBar->setStatusText(tr("Copied %1 character(s) to clipboard").arg(text.size()));
+}
+
+void MainWindow::onSelectAllRequested()
+{
+    if (!m_session->isOpen()) {
+        return;
+    }
+    m_viewport->selectAllOnPage(m_currentPage);
+}
+
 void MainWindow::onFitWidthToggled(bool checked)
 {
     m_zoomMode = checked ? ZoomMode::FitWidth : ZoomMode::Custom;
@@ -402,13 +432,13 @@ void MainWindow::setupActionsAndMenus()
 
     editMenu->addSeparator();
 
-    QAction* copyAction = editMenu->addAction(tr("&Copy"));
-    copyAction->setShortcut(QKeySequence::Copy);
-    copyAction->setEnabled(false);
+    m_copyAction = editMenu->addAction(tr("&Copy"), this, &MainWindow::onCopyRequested);
+    m_copyAction->setShortcut(QKeySequence::Copy);
+    m_copyAction->setEnabled(false);
 
-    QAction* selectAllAction = editMenu->addAction(tr("Select &All"));
-    selectAllAction->setShortcut(QKeySequence::SelectAll);
-    selectAllAction->setEnabled(false);
+    m_selectAllAction = editMenu->addAction(tr("Select &All on This Page"), this, &MainWindow::onSelectAllRequested);
+    m_selectAllAction->setShortcut(QKeySequence::SelectAll);
+    m_selectAllAction->setEnabled(false);
 
     // View menu
     QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
@@ -528,6 +558,38 @@ void MainWindow::setupCentralWidgets()
     });
     connect(m_viewport, &PageViewport::devicePixelRatioChanged, this, [this](double) {
         scheduleVisiblePages();
+    });
+    connect(m_viewport, &PageViewport::pageTextRequested, this, [this](int pageIndex) {
+        if (m_session->isOpen()) {
+            m_worker->requestPageText(pageIndex, m_documentGeneration);
+        }
+    });
+    connect(m_viewport, &PageViewport::selectionChanged, this, [this](bool) {
+        updateDocumentActions();
+    });
+    connect(m_viewport, &PageViewport::copyRequested, this, &MainWindow::onCopyRequested);
+    connect(m_viewport, &PageViewport::selectAllRequested, this, &MainWindow::onSelectAllRequested);
+    connect(m_viewport, &PageViewport::dragAutoScrollRequested, this, [this](const QPoint& globalPos) {
+        if (!m_session->isOpen()) {
+            return;
+        }
+        QWidget* vp = m_scrollArea->viewport();
+        const QPoint vpPos = vp->mapFromGlobal(globalPos);
+        constexpr int kEdgeMargin = 24;
+        int deltaY = 0;
+        if (vpPos.y() < kEdgeMargin) {
+            deltaY = -std::clamp(kEdgeMargin - vpPos.y(), 6, 48);
+        } else if (vpPos.y() > vp->height() - kEdgeMargin) {
+            deltaY = std::clamp(vpPos.y() - (vp->height() - kEdgeMargin), 6, 48);
+        }
+        if (deltaY != 0) {
+            QScrollBar* vBar = m_scrollArea->verticalScrollBar();
+            const int oldVal = vBar->value();
+            vBar->setValue(std::clamp(oldVal + deltaY, vBar->minimum(), vBar->maximum()));
+            if (vBar->value() != oldVal) {
+                m_viewport->updateDragSelection(m_viewport->mapFromGlobal(globalPos));
+            }
+        }
     });
 }
 
@@ -859,6 +921,8 @@ void MainWindow::updateDocumentActions()
     const bool hasPages = isOpen && pageCount > 0;
 
     m_closeAction->setEnabled(isOpen);
+    m_copyAction->setEnabled(isOpen && m_viewport->hasSelection());
+    m_selectAllAction->setEnabled(hasPages);
     m_zoomInAction->setEnabled(isOpen);
     m_zoomOutAction->setEnabled(isOpen);
     m_actualSizeAction->setEnabled(isOpen);

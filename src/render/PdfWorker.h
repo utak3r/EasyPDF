@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QList>
 #include <QObject>
+#include <QRectF>
 #include <QSizeF>
 #include <QString>
 #include <QThread>
@@ -16,6 +17,14 @@ struct TocItem {
     int pageIndex = -1;
     bool expanded = false;
     QList<TocItem> children;
+};
+
+struct PageText {
+    int pageIndex = -1;
+    QString text;
+    // Parallel to text.size() (UTF-16 code units). Each rect is in top-down
+    // PDF page coordinates (points), matching FPDF_RenderPageBitmap space.
+    QList<QRectF> charRectsPt;
 };
 
 class PdfWorker final : public QObject {
@@ -41,6 +50,9 @@ public:
     void setPendingThumbnails(const QList<int>& pageIndices, int maxWidthPx, double devicePixelRatio, quint64 generation);
     void clearPendingThumbnails();
 
+    // Lazily extracts character text and bounding boxes for a single page.
+    void requestPageText(int pageIndex, quint64 generation);
+
 signals:
     void documentOpened(
         const QString& filePath,
@@ -51,6 +63,7 @@ signals:
     void pageRendered(int pageIndex, double scale, double devicePixelRatio, const QImage& image, qint64 elapsedMs);
     void pageRenderFailed(int pageIndex, const QString& errorMessage);
     void thumbnailRendered(int pageIndex, double devicePixelRatio, const QImage& image, quint64 generation);
+    void pageTextReady(int pageIndex, const PageText& pageText, quint64 generation);
 
 private:
     class WorkerImpl;

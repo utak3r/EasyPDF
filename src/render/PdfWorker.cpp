@@ -8,6 +8,7 @@
 #include <QMetaObject>
 
 #include <fpdf_doc.h>
+#include <fpdf_text.h>
 #include <fpdfview.h>
 
 #include <algorithm>
@@ -53,10 +54,14 @@ struct FpdfPageDeleter {
 struct FpdfBitmapDeleter {
     void operator()(FPDF_BITMAP bmp) const noexcept { FPDFBitmap_Destroy(bmp); }
 };
+struct FpdfTextPageDeleter {
+    void operator()(FPDF_TEXTPAGE textPage) const noexcept { FPDFText_ClosePage(textPage); }
+};
 
 using UniqueFpdfDocument = std::unique_ptr<std::remove_pointer_t<FPDF_DOCUMENT>, FpdfDocDeleter>;
 using UniqueFpdfPage = std::unique_ptr<std::remove_pointer_t<FPDF_PAGE>, FpdfPageDeleter>;
 using UniqueFpdfBitmap = std::unique_ptr<std::remove_pointer_t<FPDF_BITMAP>, FpdfBitmapDeleter>;
+using UniqueFpdfTextPage = std::unique_ptr<std::remove_pointer_t<FPDF_TEXTPAGE>, FpdfTextPageDeleter>;
 
 int readPdfBlock(void* param, unsigned long position, unsigned char* pBuf, unsigned long size)
 {
@@ -257,6 +262,107 @@ public:
     {
         std::scoped_lock lock(m_queueMutex);
         m_pendingThumbnails.clear();
+    }
+
+    void extractPageText(int pageIndex, quint64 generation)
+    {
+        PageText result;
+        result.pageIndex = pageIndex;
+        if (!m_document) {
+            return;
+        }
+
+        UniqueFpdfPage page(FPDF_LoadPage(m_document.get(), pageIndex));
+        if (!page) {
+            emit m_owner->pageTextReady(pageIndex, result, generation);
+            return;
+        }
+
+        UniqueFpdfTextPage textPage(FPDFText_LoadPage(page.get()));
+        if (!textPage) {
+            emit m_owner->pageTextReady(pageIndex, result, generation);
+            return;
+        }
+
+        const double pageWidthPt = FPDF_GetPageWidthF(page.get());
+        const double pageHeightPt = FPDF_GetPageHeightF(page.get());
+        if (!std::isfinite(pageWidthPt) || !std::isfinite(pageHeightPt)
+            || pageWidthPt <= 0.0 || pageHeightPt <= 0.0) {
+            emit m_owner->pageTextReady(pageIndex, result, generation);
+            return;
+        }
+
+        const int charCount = FPDFText_CountChars(textPage.get());
+        if (charCount <= 0) {
+            emit m_owner->pageTextReady(pageIndex, result, generation);
+            return;
+        }
+
+        constexpr double kCoordScale = 16.0;
+        const int scaledWidth = static_cast<int>(
+            std::clamp<std::int64_t>(std::llround(pageWidthPt * kCoordScale), 1, 1000000));
+        const int scaledHeight = static_cast<int>(
+            std::clamp<std::int64_t>(std::llround(pageHeightPt * kCoordScale), 1, 1000000));
+
+        result.text.reserve(charCount);
+        result.charRectsPt.reserve(charCount);
+
+        for (int i = 0; i < charCount; ++i) {
+            const unsigned int unicode = FPDFText_GetUnicode(textPage.get(), i);
+            if (unicode == 0 || unicode == '\r') {
+                continue;
+            }
+
+            QRectF charRectPt;
+            if (unicode != '\n') {
+                double left = 0.0;
+                double right = 0.0;
+                double bottom = 0.0;
+                double top = 0.0;
+                bool hasBox = false;
+                FS_RECTF loose{};
+                if (FPDFText_GetLooseCharBox(textPage.get(), i, &loose)) {
+                    left = loose.left;
+                    right = loose.right;
+                    bottom = loose.bottom;
+                    top = loose.top;
+                    hasBox = true;
+                } else if (FPDFText_GetCharBox(textPage.get(), i, &left, &right, &bottom, &top)) {
+                    hasBox = true;
+                }
+
+                if (hasBox) {
+                    int devX1 = 0;
+                    int devY1 = 0;
+                    int devX2 = 0;
+                    int devY2 = 0;
+                    if (FPDF_PageToDevice(page.get(), 0, 0, scaledWidth, scaledHeight, 0, left, top, &devX1, &devY1)
+                        && FPDF_PageToDevice(page.get(), 0, 0, scaledWidth, scaledHeight, 0, right, bottom, &devX2, &devY2)) {
+                        const qreal x1 = static_cast<qreal>(std::min(devX1, devX2)) / kCoordScale;
+                        const qreal y1 = static_cast<qreal>(std::min(devY1, devY2)) / kCoordScale;
+                        const qreal x2 = static_cast<qreal>(std::max(devX1, devX2)) / kCoordScale;
+                        const qreal y2 = static_cast<qreal>(std::max(devY1, devY2)) / kCoordScale;
+                        if (x2 > x1 || y2 > y1) {
+                            charRectPt = QRectF(QPointF(x1, y1), QPointF(x2, y2));
+                        }
+                    }
+                }
+            }
+
+            if (unicode <= 0xFFFF) {
+                result.text.append(QChar(static_cast<char16_t>(unicode)));
+                result.charRectsPt.append(charRectPt);
+            } else {
+                const char32_t cp = static_cast<char32_t>(unicode);
+                const QString utf16 = QString::fromUcs4(&cp, 1);
+                result.text.append(utf16);
+                for (qsizetype j = 0; j < utf16.size(); ++j) {
+                    result.charRectsPt.append(charRectPt);
+                }
+            }
+        }
+
+        emit m_owner->pageTextReady(pageIndex, result, generation);
     }
 
     void clearAllPending()
@@ -627,4 +733,12 @@ void PdfWorker::setPendingThumbnails(const QList<int>& pageIndices, int maxWidth
 void PdfWorker::clearPendingThumbnails()
 {
     m_impl->clearPendingThumbnails();
+}
+
+void PdfWorker::requestPageText(int pageIndex, quint64 generation)
+{
+    QMetaObject::invokeMethod(
+        m_impl,
+        [impl = m_impl, pageIndex, generation]() { impl->extractPageText(pageIndex, generation); },
+        Qt::QueuedConnection);
 }
