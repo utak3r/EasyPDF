@@ -142,12 +142,13 @@ private slots:
         QCOMPARE(rawImg.image.size(), QSize(2, 2));
         QCOMPARE(rawImg.image.pixelColor(0, 0), QColor(255, 0, 0));
 
-        // Extract nested JPEG image (lossless raw JPEG passthrough + decoded QImage)
+        // Extract nested JPEG image (lossless raw JPEG passthrough, skips redundant bitmap decode)
         worker.extractImage(0, regions[1].objectPath, 11);
         QVERIFY(extractedSpy.wait(5000));
         const ExtractedImage jpgImg = extractedSpy.takeFirst()[1].value<ExtractedImage>();
         QCOMPARE(jpgImg.rawJpegData, jpegBytes);
-        QCOMPARE(jpgImg.image.size(), QSize(4, 4));
+        QVERIFY(jpgImg.image.isNull());
+        QCOMPARE(QImage::fromData(jpgImg.rawJpegData, "JPEG").size(), QSize(4, 4));
 
         // Invalid object path emits failure
         QSignalSpy failSpy(&worker, &PdfWorker::imageExtractFailed);

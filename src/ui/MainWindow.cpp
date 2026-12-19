@@ -18,7 +18,6 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDir>
-#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QImage>
@@ -26,6 +25,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
@@ -313,6 +313,16 @@ void MainWindow::onImageExtracted(int pageIndex, const ExtractedImage& extracted
     if (QFileInfo(savePath).suffix().isEmpty()) {
         const bool chooseJpg = selectedFilter.contains(QStringLiteral("*.jpg"), Qt::CaseInsensitive);
         savePath += chooseJpg ? QStringLiteral(".jpg") : QStringLiteral(".png");
+        if (QFileInfo::exists(savePath)) {
+            const auto answer = QMessageBox::question(
+                this,
+                tr("Overwrite File"),
+                tr("%1 already exists.\nDo you want to replace it?").arg(QFileInfo(savePath).fileName()));
+            if (answer != QMessageBox::Yes) {
+                updateStatusBar(m_currentPage);
+                return;
+            }
+        }
     }
 
     const QFileInfo saveInfo(savePath);
@@ -323,9 +333,10 @@ void MainWindow::onImageExtracted(int pageIndex, const ExtractedImage& extracted
     const QString ext = saveInfo.suffix().toLower();
     bool saved = false;
     if (hasRawJpeg && (ext == QStringLiteral("jpg") || ext == QStringLiteral("jpeg"))) {
-        QFile outFile(savePath);
-        if (outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            saved = outFile.write(extracted.rawJpegData) == extracted.rawJpegData.size();
+        QSaveFile outFile(savePath);
+        if (outFile.open(QIODevice::WriteOnly)
+            && outFile.write(extracted.rawJpegData) == extracted.rawJpegData.size()) {
+            saved = outFile.commit();
         }
     } else {
         QImage img = extracted.image;

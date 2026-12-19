@@ -36,6 +36,7 @@ constexpr double kFallbackPageHeightPt = 792.0;
 constexpr int kMaxTocDepth = 64;
 constexpr int kMaxTocItems = 10000;
 constexpr int kMaxFormDepth = 32;
+constexpr int kMaxPageImageObjects = 10000;
 
 struct RenderRequest {
     int pageIndex = 0;
@@ -206,12 +207,14 @@ void collectPageImagesRecursive(
     double coordScale,
     const QTransform& parentTransform,
     int depth,
+    int& visitedObjects,
     QList<int>& currentPath,
     QList<PageImageRegion>& outRegions)
 {
-    if (!obj || depth >= kMaxFormDepth) {
+    if (!obj || depth >= kMaxFormDepth || visitedObjects >= kMaxPageImageObjects) {
         return;
     }
+    ++visitedObjects;
 
     const int type = FPDFPageObj_GetType(obj);
     if (type == FPDF_PAGEOBJ_IMAGE) {
@@ -265,7 +268,7 @@ void collectPageImagesRecursive(
             : parentTransform;
 
         const int childCount = FPDFFormObj_CountObjects(obj);
-        for (int i = 0; i < childCount; ++i) {
+        for (int i = 0; i < childCount && visitedObjects < kMaxPageImageObjects; ++i) {
             FPDF_PAGEOBJECT child = FPDFFormObj_GetObject(obj, static_cast<unsigned long>(i));
             if (!child) {
                 continue;
@@ -279,6 +282,7 @@ void collectPageImagesRecursive(
                 coordScale,
                 formTransform,
                 depth + 1,
+                visitedObjects,
                 currentPath,
                 outRegions);
             currentPath.removeLast();
@@ -302,10 +306,11 @@ QList<PageImageRegion> extractPageImages(FPDF_PAGE page)
     const int scaledHeight = std::max(1, static_cast<int>(std::llround(pageHeightPt * coordScale)));
 
     const int count = FPDFPage_CountObjects(page);
+    int visitedObjects = 0;
     QList<int> path;
     path.reserve(4);
     const QTransform identity;
-    for (int i = 0; i < count; ++i) {
+    for (int i = 0; i < count && visitedObjects < kMaxPageImageObjects; ++i) {
         FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
         if (!obj) {
             continue;
@@ -319,6 +324,7 @@ QList<PageImageRegion> extractPageImages(FPDF_PAGE page)
             coordScale,
             identity,
             0,
+            visitedObjects,
             path,
             regions);
         path.removeLast();
@@ -645,23 +651,34 @@ public:
         ExtractedImage result;
         result.rawJpegData = tryExtractRawJpeg(page.get(), obj);
 
-        // Set the object's matrix on this ephemeral page handle to its native pixel
-        // dimensions so FPDFImageObj_GetRenderedBitmap outputs 1:1 native pixels
-        // (with /SMask alpha and ICC/CMYK color conversion) instead of page-point size.
-        unsigned int nativeW = 0;
-        unsigned int nativeH = 0;
-        if (FPDFImageObj_GetImagePixelSize(obj, &nativeW, &nativeH)
-            && nativeW > 0 && nativeH > 0
-            && static_cast<std::int64_t>(nativeW) * nativeH * 4 <= kMaxBitmapBytes) {
-            const FS_MATRIX nativeMatrix{
-                static_cast<float>(nativeW), 0.0f,
-                0.0f, static_cast<float>(nativeH),
-                0.0f, 0.0f};
-            FPDFPageObj_SetMatrix(obj, &nativeMatrix);
-        }
+        if (result.rawJpegData.isEmpty()) {
+            // Set the object's matrix on this ephemeral page handle to its native
+            // unrotated pixel dimensions (capped to kMaxBitmapBytes) so
+            // FPDFImageObj_GetRenderedBitmap outputs native pixels with /SMask alpha
+            // and ICC/CMYK color conversion instead of page-point size.
+            unsigned int nativeW = 0;
+            unsigned int nativeH = 0;
+            if (FPDFImageObj_GetImagePixelSize(obj, &nativeW, &nativeH)
+                && nativeW > 0 && nativeH > 0) {
+                double targetW = static_cast<double>(nativeW);
+                double targetH = static_cast<double>(nativeH);
+                const double maxPixels = static_cast<double>(kMaxBitmapBytes / 4);
+                const double projectedPixels = targetW * targetH;
+                if (projectedPixels > maxPixels) {
+                    const double factor = std::sqrt(maxPixels / projectedPixels);
+                    targetW = std::max(1.0, std::floor(targetW * factor));
+                    targetH = std::max(1.0, std::floor(targetH * factor));
+                }
+                const FS_MATRIX nativeMatrix{
+                    static_cast<float>(targetW), 0.0f,
+                    0.0f, static_cast<float>(targetH),
+                    0.0f, 0.0f};
+                FPDFPageObj_SetMatrix(obj, &nativeMatrix);
+            }
 
-        UniqueFpdfBitmap bmp(FPDFImageObj_GetRenderedBitmap(m_document.get(), page.get(), obj));
-        result.image = fpdfBitmapToQImage(bmp.get());
+            UniqueFpdfBitmap bmp(FPDFImageObj_GetRenderedBitmap(m_document.get(), page.get(), obj));
+            result.image = fpdfBitmapToQImage(bmp.get());
+        }
 
         if (result.image.isNull() && result.rawJpegData.isEmpty()) {
             emit m_owner->imageExtractFailed(pageIndex, QStringLiteral("Failed to decode image from PDF."), generation);

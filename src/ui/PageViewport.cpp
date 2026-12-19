@@ -209,6 +209,10 @@ void PageViewport::setPageImages(int pageIndex, const QList<PageImageRegion>& im
     if (pageIndex < 0 || pageIndex >= m_pageSizesPt.size()) {
         return;
     }
+    if (images.isEmpty()) {
+        m_pageImages.remove(pageIndex);
+        return;
+    }
     m_pageImages.insert(pageIndex, images);
 }
 
@@ -482,7 +486,9 @@ void PageViewport::contextMenuEvent(QContextMenuEvent* event)
         return;
     }
 
-    const int clickedPage = pageIndexAtPos(event->pos());
+    int clickedPage = -1;
+    const auto imagePath = imageObjectPathAtPos(event->pos(), &clickedPage);
+
     QMenu menu(this);
     QAction* copyAction = menu.addAction(tr("Copy"), this, [this]() { emit copyRequested(); });
     copyAction->setEnabled(hasSelection());
@@ -492,11 +498,10 @@ void PageViewport::contextMenuEvent(QContextMenuEvent* event)
         [this, clickedPage]() { selectAllOnPage(clickedPage); });
     selectAllAction->setEnabled(clickedPage >= 0);
 
-    int imagePage = -1;
-    if (const auto imagePath = imageObjectPathAtPos(event->pos(), &imagePage); imagePath.has_value()) {
+    if (imagePath.has_value()) {
         menu.addSeparator();
-        menu.addAction(tr("Save Image..."), this, [this, imagePage, path = *imagePath]() {
-            emit saveImageRequested(imagePage, path);
+        menu.addAction(tr("Save Image..."), this, [this, clickedPage, path = *imagePath]() {
+            emit saveImageRequested(clickedPage, path);
         });
     }
 
