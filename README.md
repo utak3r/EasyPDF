@@ -17,6 +17,11 @@ For editing purposes it will be utilizing [QPDF](https://github.com/qpdf/qpdf) l
 
 It's in its very early stage, so... we'll see where we will go with this :)
 
+Right now it's reading documents, rendering thumbnails, shows ToC, and allows to select and copy the plain text and also images. Yes, it can extract the images from PDF :) 
+And one more thing - it's blazing fast! Even for huge files :) 
+
+![EasyPDF view](./docs/screenshot01.jpg)
+
 # Building
 
 ## Prerequisites
