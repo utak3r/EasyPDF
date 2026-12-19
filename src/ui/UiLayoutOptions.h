@@ -13,7 +13,7 @@ enum class ZoomMode {
 };
 
 struct UiLayoutOptions {
-    bool showNavigationPanel = false;
+    bool showNavigationPanel = true;
     bool showToolsPanel = false;
     int navigationPanelWidth = 220;
     int toolsPanelWidth = 260;

@@ -24,6 +24,7 @@ class PageTileCache;
 class PageViewport;
 class PdfWorker;
 class QAction;
+class QCloseEvent;
 class QEvent;
 class QImage;
 class QObject;
@@ -49,6 +50,7 @@ public:
     void closeDocument();
 
 protected:
+    void closeEvent(QCloseEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
@@ -78,6 +80,8 @@ private:
     void setToolsPanelVisible(bool visible);
     void savePanelWidths();
     void applyPanelSizes();
+    void loadSettings();
+    void saveSettings();
 
     void goToPage(int pageIndex);
     void zoomIn(const std::optional<QPointF>& viewportAnchor = std::nullopt);
