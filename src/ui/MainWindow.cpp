@@ -15,6 +15,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QCloseEvent>
+#include <QDir>
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -26,6 +28,7 @@
 #include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
@@ -48,6 +51,11 @@ constexpr std::array<double, 13> kZoomSteps = {
 QString emptyViewportMessage()
 {
     return QStringLiteral("Open a PDF file (Ctrl+O) or pass a file path on the command line.");
+}
+
+QString settingsFilePath()
+{
+    return QDir(QDir::homePath()).filePath(QStringLiteral(".EasyPDF/settings.ini"));
 }
 
 } // namespace
@@ -75,6 +83,8 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     connect(m_worker.get(), &PdfWorker::pageRenderFailed, this, &MainWindow::onPageRenderFailed);
     connect(m_worker.get(), &PdfWorker::thumbnailRendered, this, &MainWindow::onThumbnailRendered);
     connect(m_worker.get(), &PdfWorker::pageTextReady, this, &MainWindow::onPageTextReady);
+
+    loadSettings();
 
     m_navigationPanel->setVisible(m_layoutOptions.showNavigationPanel);
     m_toolsPanel->setVisible(m_layoutOptions.showToolsPanel);
@@ -161,6 +171,12 @@ void MainWindow::closeDocument()
     m_statusBar->setStatusText(tr("Ready"));
     syncFitModeActions();
     updateDocumentActions();
+}
+
+void MainWindow::closeEvent(QCloseEvent* event)
+{
+    saveSettings();
+    QMainWindow::closeEvent(event);
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
@@ -666,6 +682,52 @@ void MainWindow::applyPanelSizes()
     const int totalWidth = m_splitter->width() > 0 ? m_splitter->width() : width();
     const int centerWidth = std::max(1, totalWidth - navWidth - toolsWidth);
     m_splitter->setSizes({navWidth, centerWidth, toolsWidth});
+}
+
+void MainWindow::loadSettings()
+{
+    QSettings settings(settingsFilePath(), QSettings::IniFormat);
+
+    const QByteArray geometry = settings.value(QStringLiteral("window/geometry")).toByteArray();
+    if (!geometry.isEmpty()) {
+        restoreGeometry(geometry);
+    }
+
+    m_layoutOptions.showNavigationPanel = settings.value(
+        QStringLiteral("panels/navigationVisible"),
+        m_layoutOptions.showNavigationPanel).toBool();
+    m_layoutOptions.showToolsPanel = settings.value(
+        QStringLiteral("panels/toolsVisible"),
+        m_layoutOptions.showToolsPanel).toBool();
+    const int maxPanelWidth = std::max(1, std::min(600, width() / 2));
+    m_layoutOptions.navigationPanelWidth = std::clamp(
+        settings.value(
+            QStringLiteral("panels/navigationWidth"),
+            m_layoutOptions.navigationPanelWidth).toInt(),
+        1,
+        maxPanelWidth);
+    m_layoutOptions.toolsPanelWidth = std::clamp(
+        settings.value(
+            QStringLiteral("panels/toolsWidth"),
+            m_layoutOptions.toolsPanelWidth).toInt(),
+        1,
+        maxPanelWidth);
+}
+
+void MainWindow::saveSettings()
+{
+    savePanelWidths();
+
+    const QString path = settingsFilePath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+
+    QSettings settings(path, QSettings::IniFormat);
+    settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
+    settings.setValue(QStringLiteral("panels/navigationVisible"), m_layoutOptions.showNavigationPanel);
+    settings.setValue(QStringLiteral("panels/toolsVisible"), m_layoutOptions.showToolsPanel);
+    settings.setValue(QStringLiteral("panels/navigationWidth"), m_layoutOptions.navigationPanelWidth);
+    settings.setValue(QStringLiteral("panels/toolsWidth"), m_layoutOptions.toolsPanelWidth);
+    settings.sync();
 }
 
 void MainWindow::goToPage(int pageIndex)

@@ -156,6 +156,7 @@ void NavigationPanel::setDocumentToc(const QList<TocItem>& toc)
     if (toc.isEmpty()) {
         m_contentsPlaceholder->setText(tr("No table of contents available."));
         m_contentsStack->setCurrentWidget(m_contentsPlaceholder);
+        m_tabs->setCurrentWidget(m_pagesStack);
         return;
     }
 
@@ -165,6 +166,7 @@ void NavigationPanel::setDocumentToc(const QList<TocItem>& toc)
         [this](QTreeWidgetItem* topItem) { m_tocTree->addTopLevelItem(topItem); },
         pageNumberBrush);
     m_contentsStack->setCurrentWidget(m_tocTree);
+    m_tabs->setCurrentWidget(m_contentsStack);
 }
 
 void NavigationPanel::setCurrentPage(int pageIndex)
