@@ -584,7 +584,6 @@ void MainWindow::setupCentralWidgets()
         updateDocumentActions();
     });
     connect(m_viewport, &PageViewport::copyRequested, this, &MainWindow::onCopyRequested);
-    connect(m_viewport, &PageViewport::selectAllRequested, this, &MainWindow::onSelectAllRequested);
     connect(m_viewport, &PageViewport::dragAutoScrollRequested, this, [this](const QPoint& globalPos) {
         if (!m_session->isOpen()) {
             return;

@@ -58,7 +58,6 @@ signals:
     void pageTextRequested(int pageIndex);
     void selectionChanged(bool hasSelection);
     void copyRequested();
-    void selectAllRequested();
     void dragAutoScrollRequested(const QPoint& globalPos);
 
 protected:
