@@ -7,28 +7,23 @@
 
 #include <QList>
 #include <QMainWindow>
-#include <QPointF>
 #include <QSizeF>
 #include <QString>
 #include <QtGlobal>
 
 #include <memory>
-#include <optional>
 
 namespace easypdf::core {
 class DocumentSession;
 }
 
+class DocumentView;
 class NavigationPanel;
 class PageTileCache;
-class PageViewport;
 class PdfWorker;
 class QAction;
 class QCloseEvent;
-class QEvent;
 class QImage;
-class QObject;
-class QScrollArea;
 class QSplitter;
 class ToolsPanel;
 class ViewerStatusBar;
@@ -51,7 +46,6 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
-    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
     void onOpenFileRequested();
@@ -90,13 +84,6 @@ private:
     void resetDocumentState(const QString& viewportMessage, const QString& statusText, bool resetZoomAndTitle);
 
     void goToPage(int pageIndex);
-    void zoomIn(const std::optional<QPointF>& viewportAnchor = std::nullopt);
-    void zoomOut(const std::optional<QPointF>& viewportAnchor = std::nullopt);
-    void setCustomZoomPercent(double zoomPercent, const std::optional<QPointF>& viewportAnchor = std::nullopt);
-    void applyZoomPercent(double zoomPercent, const std::optional<QPointF>& viewportAnchor = std::nullopt);
-    void applyScale(double newScale, const std::optional<QPointF>& viewportAnchor = std::nullopt);
-    void applyFitZoomIfActive();
-    std::optional<double> computeFitZoomPercent(ZoomMode mode) const;
     void syncFitModeActions();
 
     void scheduleVisiblePages(bool updateCurrentPage = true);
@@ -112,8 +99,7 @@ private:
 
     QSplitter* m_splitter = nullptr;
     NavigationPanel* m_navigationPanel = nullptr;
-    QScrollArea* m_scrollArea = nullptr;
-    PageViewport* m_viewport = nullptr;
+    DocumentView* m_documentView = nullptr;
     ToolsPanel* m_toolsPanel = nullptr;
     ViewerStatusBar* m_statusBar = nullptr;
 
@@ -134,10 +120,6 @@ private:
     QString m_lastOpenDir;
     bool m_hasPendingOpen = false;
     int m_currentPage = 0;
-    ZoomMode m_zoomMode = ZoomMode::Custom;
-    double m_zoomPercent = 100.0;
-    bool m_applyingFitZoom = false;
-    bool m_suppressScrollScheduling = false;
     bool m_hasPendingRenders = false;
     quint64 m_documentGeneration = 0;
     bool m_hasPendingThumbnails = false;

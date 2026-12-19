@@ -7,18 +7,16 @@
 #include "render/PageTileCache.h"
 #include "render/PdfWorker.h"
 #include "ui/AppSettings.h"
+#include "ui/DocumentView.h"
 #include "ui/NavigationPanel.h"
-#include "ui/PageViewport.h"
 #include "ui/ThumbnailModel.h"
 #include "ui/ToolsPanel.h"
 #include "ui/ViewerStatusBar.h"
-#include "ui/ZoomHelpers.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
-#include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QImage>
@@ -26,13 +24,9 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <QScopedValueRollback>
-#include <QScrollArea>
-#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
-#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -57,8 +51,6 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     , m_cache(std::make_unique<PageTileCache>())
     , m_thumbnailCache(std::make_unique<PageTileCache>(kThumbnailCacheMaxBytes))
     , m_worker(std::make_unique<PdfWorker>())
-    , m_zoomMode(layoutOptions.defaultZoomMode)
-    , m_zoomPercent(std::clamp(layoutOptions.defaultZoomPercent, kMinZoomPercent, kMaxZoomPercent))
 {
     setWindowTitle(QStringLiteral("EasyPDF"));
     resize(1000, 800);
@@ -89,7 +81,7 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     m_navigationPanel->setDocumentOpen(false);
     m_toolsPanel->setDocumentOpen(false);
     m_statusBar->setDocumentOpen(false, 0);
-    m_statusBar->setZoomState(m_zoomPercent, m_zoomMode);
+    m_statusBar->setZoomState(m_documentView->zoomPercent(), m_documentView->zoomMode());
     m_statusBar->setStatusText(tr("Ready"));
     syncFitModeActions();
     updateDocumentActions();
@@ -137,33 +129,6 @@ void MainWindow::closeEvent(QCloseEvent* event)
     QMainWindow::closeEvent(event);
 }
 
-bool MainWindow::eventFilter(QObject* watched, QEvent* event)
-{
-    if (watched == m_scrollArea->viewport()) {
-        if (event->type() == QEvent::Resize) {
-            if (!m_applyingFitZoom) {
-                applyFitZoomIfActive();
-            }
-            scheduleVisiblePages();
-        } else if (event->type() == QEvent::Wheel) {
-            auto* wheelEvent = static_cast<QWheelEvent*>(event);
-            if ((wheelEvent->modifiers() & Qt::ControlModifier) != 0 && m_session->isOpen()) {
-                const int deltaY = wheelEvent->angleDelta().y();
-                if (deltaY != 0) {
-                    if (deltaY > 0) {
-                        zoomIn(wheelEvent->position());
-                    } else {
-                        zoomOut(wheelEvent->position());
-                    }
-                    wheelEvent->accept();
-                    return true;
-                }
-            }
-        }
-    }
-    return QMainWindow::eventFilter(watched, event);
-}
-
 void MainWindow::onOpenFileRequested()
 {
     const QString filePath = QFileDialog::getOpenFileName(
@@ -201,27 +166,8 @@ void MainWindow::onDocumentOpened(
     setWindowTitle(QStringLiteral("%1 - EasyPDF").arg(QFileInfo(filePath).fileName()));
 
     m_currentPage = 0;
-    m_zoomMode = m_layoutOptions.defaultZoomMode;
-    m_zoomPercent = std::clamp(m_layoutOptions.defaultZoomPercent, kMinZoomPercent, kMaxZoomPercent);
+    m_documentView->setDocumentPages(pageSizesPt);
     syncFitModeActions();
-
-    m_scrollArea->setWidgetResizable(false);
-    m_viewport->setDocumentPages(pageSizesPt, kBaseScale * (m_zoomPercent / 100.0));
-
-    if (m_zoomMode != ZoomMode::Custom) {
-        if (const auto fitPercent = computeFitZoomPercent(m_zoomMode); fitPercent.has_value()) {
-            m_zoomPercent = *fitPercent;
-            m_applyingFitZoom = true;
-            m_viewport->setScale(kBaseScale * (m_zoomPercent / 100.0));
-            m_applyingFitZoom = false;
-        }
-    }
-
-    {
-        const QScopedValueRollback<bool> scrollGuard(m_suppressScrollScheduling, true);
-        m_scrollArea->verticalScrollBar()->setValue(0);
-        m_scrollArea->horizontalScrollBar()->setValue(0);
-    }
 
     m_navigationPanel->setDocumentPages(pageSizesPt);
     m_navigationPanel->setDocumentToc(toc);
@@ -229,7 +175,7 @@ void MainWindow::onDocumentOpened(
     m_toolsPanel->setDocumentOpen(true);
     m_statusBar->setDocumentOpen(true, m_session->pageCount());
     m_statusBar->setCurrentPage(m_currentPage, m_session->pageCount());
-    m_statusBar->setZoomState(m_zoomPercent, m_zoomMode);
+    m_statusBar->setZoomState(m_documentView->zoomPercent(), m_documentView->zoomMode());
     updateStatusBar(m_currentPage);
     updateDocumentActions();
     scheduleVisiblePages();
@@ -258,8 +204,8 @@ void MainWindow::onPageRendered(
     }
 
     m_cache->insert(PageCacheKey::make(pageIndex, scale, devicePixelRatio), image);
-    if (std::abs(scale - m_viewport->scale()) < 1e-6) {
-        m_viewport->updatePage(pageIndex);
+    if (std::abs(scale - m_documentView->scale()) < 1e-6) {
+        m_documentView->updatePage(pageIndex);
 
         if (pageIndex == m_currentPage) {
             updateStatusBar(m_currentPage, elapsedMs);
@@ -301,12 +247,12 @@ void MainWindow::onPageTextReady(int pageIndex, const PageText& pageText, quint6
     if (!m_session->isOpen() || generation != m_documentGeneration) {
         return;
     }
-    m_viewport->setPageText(pageIndex, pageText);
+    m_documentView->setPageText(pageIndex, pageText);
 }
 
 void MainWindow::onCopyRequested()
 {
-    const QString text = m_viewport->selectedText();
+    const QString text = m_documentView->selectedText();
     if (text.isEmpty()) {
         return;
     }
@@ -321,29 +267,19 @@ void MainWindow::onSelectAllRequested()
     if (!m_session->isOpen()) {
         return;
     }
-    m_viewport->selectAllOnPage(m_currentPage);
+    m_documentView->selectAllOnCurrentPage();
 }
 
 void MainWindow::onFitWidthToggled(bool checked)
 {
-    m_zoomMode = checked ? ZoomMode::FitWidth : ZoomMode::Custom;
+    m_documentView->setFitMode(checked ? ZoomMode::FitWidth : ZoomMode::Custom);
     syncFitModeActions();
-    if (m_zoomMode == ZoomMode::FitWidth) {
-        applyFitZoomIfActive();
-    } else {
-        m_statusBar->setZoomState(m_zoomPercent, m_zoomMode);
-    }
 }
 
 void MainWindow::onFitPageToggled(bool checked)
 {
-    m_zoomMode = checked ? ZoomMode::FitPage : ZoomMode::Custom;
+    m_documentView->setFitMode(checked ? ZoomMode::FitPage : ZoomMode::Custom);
     syncFitModeActions();
-    if (m_zoomMode == ZoomMode::FitPage) {
-        applyFitZoomIfActive();
-    } else {
-        m_statusBar->setZoomState(m_zoomPercent, m_zoomMode);
-    }
 }
 
 void MainWindow::setupActionsAndMenus()
@@ -399,14 +335,14 @@ void MainWindow::setupActionsAndMenus()
     // View menu
     QMenu* viewMenu = menuBar()->addMenu(tr("&View"));
 
-    m_zoomInAction = viewMenu->addAction(tr("Zoom &In"), this, [this]() { zoomIn(); });
+    m_zoomInAction = viewMenu->addAction(tr("Zoom &In"), this, [this]() { m_documentView->zoomIn(); });
     m_zoomInAction->setShortcuts({QKeySequence::ZoomIn, QKeySequence(Qt::CTRL | Qt::Key_Equal)});
 
-    m_zoomOutAction = viewMenu->addAction(tr("Zoom &Out"), this, [this]() { zoomOut(); });
+    m_zoomOutAction = viewMenu->addAction(tr("Zoom &Out"), this, [this]() { m_documentView->zoomOut(); });
     m_zoomOutAction->setShortcut(QKeySequence::ZoomOut);
 
     m_actualSizeAction = viewMenu->addAction(tr("&Actual Size (100%)"), this, [this]() {
-        setCustomZoomPercent(100.0);
+        m_documentView->setCustomZoomPercent(100.0);
     });
     m_actualSizeAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
 
@@ -467,19 +403,17 @@ void MainWindow::setupCentralWidgets()
 
     m_navigationPanel = new NavigationPanel(m_thumbnailCache.get(), m_splitter);
 
-    m_viewport = new PageViewport(m_cache.get(), this);
-    m_viewport->setMessage(emptyViewportMessage());
-
-    m_scrollArea = new QScrollArea(m_splitter);
-    m_scrollArea->setWidget(m_viewport);
-    m_scrollArea->setWidgetResizable(true);
-    m_scrollArea->setAlignment(Qt::AlignCenter);
-    m_scrollArea->viewport()->installEventFilter(this);
+    m_documentView = new DocumentView(
+        m_cache.get(),
+        m_layoutOptions.defaultZoomMode,
+        m_layoutOptions.defaultZoomPercent,
+        m_splitter);
+    m_documentView->showMessage(emptyViewportMessage(), false);
 
     m_toolsPanel = new ToolsPanel(m_splitter);
 
     m_splitter->addWidget(m_navigationPanel);
-    m_splitter->addWidget(m_scrollArea);
+    m_splitter->addWidget(m_documentView);
     m_splitter->addWidget(m_toolsPanel);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
@@ -502,50 +436,20 @@ void MainWindow::setupCentralWidgets()
         m_toggleToolsAction->setChecked(false);
     });
 
-    connect(m_scrollArea->verticalScrollBar(), &QScrollBar::valueChanged, this, [this]() {
-        if (!m_suppressScrollScheduling) {
-            scheduleVisiblePages();
-        }
+    connect(m_documentView, &DocumentView::visiblePagesChanged, this, &MainWindow::scheduleVisiblePages);
+    connect(m_documentView, &DocumentView::zoomStateChanged, this, [this](double zoomPercent, ZoomMode mode) {
+        m_statusBar->setZoomState(zoomPercent, mode);
+        syncFitModeActions();
     });
-    connect(m_scrollArea->horizontalScrollBar(), &QScrollBar::valueChanged, this, [this]() {
-        if (!m_suppressScrollScheduling) {
-            scheduleVisiblePages();
-        }
-    });
-    connect(m_viewport, &PageViewport::devicePixelRatioChanged, this, [this](double) {
-        scheduleVisiblePages();
-    });
-    connect(m_viewport, &PageViewport::pageTextRequested, this, [this](int pageIndex) {
+    connect(m_documentView, &DocumentView::pageTextRequested, this, [this](int pageIndex) {
         if (m_session->isOpen()) {
             m_worker->requestPageText(pageIndex, m_documentGeneration);
         }
     });
-    connect(m_viewport, &PageViewport::selectionChanged, this, [this](bool) {
+    connect(m_documentView, &DocumentView::selectionChanged, this, [this](bool) {
         updateDocumentActions();
     });
-    connect(m_viewport, &PageViewport::copyRequested, this, &MainWindow::onCopyRequested);
-    connect(m_viewport, &PageViewport::dragAutoScrollRequested, this, [this](const QPoint& globalPos) {
-        if (!m_session->isOpen()) {
-            return;
-        }
-        QWidget* vp = m_scrollArea->viewport();
-        const QPoint vpPos = vp->mapFromGlobal(globalPos);
-        constexpr int kEdgeMargin = 24;
-        int deltaY = 0;
-        if (vpPos.y() < kEdgeMargin) {
-            deltaY = -std::clamp(kEdgeMargin - vpPos.y(), 6, 48);
-        } else if (vpPos.y() > vp->height() - kEdgeMargin) {
-            deltaY = std::clamp(vpPos.y() - (vp->height() - kEdgeMargin), 6, 48);
-        }
-        if (deltaY != 0) {
-            QScrollBar* vBar = m_scrollArea->verticalScrollBar();
-            const int oldVal = vBar->value();
-            vBar->setValue(std::clamp(oldVal + deltaY, vBar->minimum(), vBar->maximum()));
-            if (vBar->value() != oldVal) {
-                m_viewport->updateDragSelection(m_viewport->mapFromGlobal(globalPos));
-            }
-        }
-    });
+    connect(m_documentView, &DocumentView::copyRequested, this, &MainWindow::onCopyRequested);
 }
 
 void MainWindow::setupStatusBar()
@@ -565,10 +469,10 @@ void MainWindow::setupStatusBar()
         goToPage(m_currentPage + 1);
     });
     connect(m_statusBar, &ViewerStatusBar::goToPageRequested, this, &MainWindow::goToPage);
-    connect(m_statusBar, &ViewerStatusBar::zoomInRequested, this, [this]() { zoomIn(); });
-    connect(m_statusBar, &ViewerStatusBar::zoomOutRequested, this, [this]() { zoomOut(); });
+    connect(m_statusBar, &ViewerStatusBar::zoomInRequested, this, [this]() { m_documentView->zoomIn(); });
+    connect(m_statusBar, &ViewerStatusBar::zoomOutRequested, this, [this]() { m_documentView->zoomOut(); });
     connect(m_statusBar, &ViewerStatusBar::zoomPercentRequested, this, [this](double zoomPercent) {
-        setCustomZoomPercent(zoomPercent);
+        m_documentView->setCustomZoomPercent(zoomPercent);
     });
 }
 
@@ -642,15 +546,13 @@ void MainWindow::resetDocumentState(
     m_statusBar->setDocumentOpen(false, 0);
 
     if (resetZoomAndTitle) {
-        m_zoomMode = m_layoutOptions.defaultZoomMode;
-        m_zoomPercent = std::clamp(m_layoutOptions.defaultZoomPercent, kMinZoomPercent, kMaxZoomPercent);
         setWindowTitle(QStringLiteral("EasyPDF"));
-        m_statusBar->setZoomState(m_zoomPercent, m_zoomMode);
+        m_documentView->showMessage(viewportMessage, true);
         syncFitModeActions();
+    } else {
+        m_documentView->showMessage(viewportMessage, false);
     }
 
-    m_scrollArea->setWidgetResizable(true);
-    m_viewport->setMessage(viewportMessage);
     m_statusBar->setStatusText(statusText);
     updateDocumentActions();
 }
@@ -662,138 +564,20 @@ void MainWindow::goToPage(int pageIndex)
     }
 
     const int clamped = std::clamp(pageIndex, 0, m_session->pageCount() - 1);
-    const int targetY = std::max(
-        0,
-        static_cast<int>(std::round(m_viewport->pageTop(clamped) - PageViewport::canvasPadding())));
-
-    QScrollBar* vBar = m_scrollArea->verticalScrollBar();
-    {
-        const QScopedValueRollback<bool> scrollGuard(m_suppressScrollScheduling, true);
-        vBar->setValue(std::clamp(targetY, vBar->minimum(), vBar->maximum()));
-    }
-
     m_currentPage = clamped;
     m_navigationPanel->setCurrentPage(m_currentPage);
     m_statusBar->setCurrentPage(m_currentPage, m_session->pageCount());
     updateStatusBar(m_currentPage);
     updateDocumentActions();
-    scheduleVisiblePages(false);
-}
-
-void MainWindow::zoomIn(const std::optional<QPointF>& viewportAnchor)
-{
-    if (!m_session->isOpen()) {
-        return;
-    }
-    setCustomZoomPercent(nextZoomStep(m_zoomPercent), viewportAnchor);
-}
-
-void MainWindow::zoomOut(const std::optional<QPointF>& viewportAnchor)
-{
-    if (!m_session->isOpen()) {
-        return;
-    }
-    setCustomZoomPercent(prevZoomStep(m_zoomPercent), viewportAnchor);
-}
-
-void MainWindow::setCustomZoomPercent(double zoomPercent, const std::optional<QPointF>& viewportAnchor)
-{
-    m_zoomMode = ZoomMode::Custom;
-    syncFitModeActions();
-    applyZoomPercent(zoomPercent, viewportAnchor);
-}
-
-void MainWindow::applyZoomPercent(double zoomPercent, const std::optional<QPointF>& viewportAnchor)
-{
-    m_zoomPercent = std::clamp(zoomPercent, kMinZoomPercent, kMaxZoomPercent);
-    m_statusBar->setZoomState(m_zoomPercent, m_zoomMode);
-    if (!m_session->isOpen()) {
-        return;
-    }
-    applyScale(kBaseScale * (m_zoomPercent / 100.0), viewportAnchor);
-}
-
-void MainWindow::applyScale(double newScale, const std::optional<QPointF>& viewportAnchor)
-{
-    if (std::abs(newScale - m_viewport->scale()) < 1e-6) {
-        return;
-    }
-
-    QScrollBar* hBar = m_scrollArea->horizontalScrollBar();
-    QScrollBar* vBar = m_scrollArea->verticalScrollBar();
-    const QSize vpSize = m_scrollArea->viewport()->size();
-    const QPointF anchor = viewportAnchor.value_or(
-        QPointF(static_cast<qreal>(vpSize.width()) * 0.5, static_cast<qreal>(vpSize.height()) * 0.5));
-
-    const int oldWidth = m_viewport->width();
-    const int oldHeight = m_viewport->height();
-    const QPointF docAnchor = anchor - QPointF(m_viewport->pos());
-    const double clampedDocX = std::clamp(
-        static_cast<double>(docAnchor.x()), 0.0, static_cast<double>(std::max(0, oldWidth)));
-    const double clampedDocY = std::clamp(
-        static_cast<double>(docAnchor.y()), 0.0, static_cast<double>(std::max(0, oldHeight)));
-    const double normX = oldWidth > 0 ? clampedDocX / static_cast<double>(oldWidth) : 0.0;
-    const double normY = oldHeight > 0 ? clampedDocY / static_cast<double>(oldHeight) : 0.0;
-
-    {
-        const QScopedValueRollback<bool> scrollGuard(m_suppressScrollScheduling, true);
-
-        m_viewport->setScale(newScale);
-
-        const int newWidth = m_viewport->width();
-        const int newHeight = m_viewport->height();
-        if (oldWidth > 0 && newWidth > 0) {
-            const int targetH = static_cast<int>(std::round(normX * static_cast<double>(newWidth) - anchor.x()));
-            hBar->setValue(std::clamp(targetH, hBar->minimum(), hBar->maximum()));
-        }
-        if (oldHeight > 0 && newHeight > 0) {
-            const int targetV = static_cast<int>(std::round(normY * static_cast<double>(newHeight) - anchor.y()));
-            vBar->setValue(std::clamp(targetV, vBar->minimum(), vBar->maximum()));
-        }
-    }
-
-    scheduleVisiblePages();
-}
-
-void MainWindow::applyFitZoomIfActive()
-{
-    if (m_applyingFitZoom || m_zoomMode == ZoomMode::Custom || !m_session->isOpen()) {
-        return;
-    }
-
-    if (const auto fitPercent = computeFitZoomPercent(m_zoomMode); fitPercent.has_value()) {
-        m_applyingFitZoom = true;
-        applyZoomPercent(*fitPercent);
-        m_applyingFitZoom = false;
-    }
-}
-
-std::optional<double> MainWindow::computeFitZoomPercent(ZoomMode mode) const
-{
-    if (mode == ZoomMode::Custom || !m_session->isOpen() || m_viewport->pageCount() <= 0) {
-        return std::nullopt;
-    }
-
-    const int pageIdx = std::clamp(m_currentPage, 0, m_viewport->pageCount() - 1);
-    const QSize maxVp = m_scrollArea->maximumViewportSize();
-    const QSize vpSize = (maxVp.width() > 0 && maxVp.height() > 0)
-        ? maxVp
-        : m_scrollArea->viewport()->size();
-    return ::computeFitZoomPercent(
-        mode,
-        m_viewport->pageSizePt(pageIdx),
-        m_viewport->pageCount(),
-        vpSize,
-        m_scrollArea->verticalScrollBar()->sizeHint().width(),
-        PageViewport::canvasPadding());
+    m_documentView->goToPage(clamped);
 }
 
 void MainWindow::syncFitModeActions()
 {
     const QSignalBlocker fitWidthBlocker(m_fitWidthAction);
     const QSignalBlocker fitPageBlocker(m_fitPageAction);
-    m_fitWidthAction->setChecked(m_zoomMode == ZoomMode::FitWidth);
-    m_fitPageAction->setChecked(m_zoomMode == ZoomMode::FitPage);
+    m_fitWidthAction->setChecked(m_documentView->zoomMode() == ZoomMode::FitWidth);
+    m_fitPageAction->setChecked(m_documentView->zoomMode() == ZoomMode::FitPage);
 }
 
 void MainWindow::scheduleVisiblePages(bool updateCurrentPage)
@@ -802,17 +586,12 @@ void MainWindow::scheduleVisiblePages(bool updateCurrentPage)
         return;
     }
 
-    const QRect visibleRect(
-        m_scrollArea->horizontalScrollBar()->value(),
-        m_scrollArea->verticalScrollBar()->value(),
-        m_scrollArea->viewport()->width(),
-        m_scrollArea->viewport()->height());
-
     int currentPage = m_currentPage;
-    const QList<int> needed = m_viewport->neededPagesForRect(visibleRect, &currentPage);
+    const QList<int> needed = m_documentView->neededPages(&currentPage);
 
     if (updateCurrentPage && currentPage >= 0 && currentPage != m_currentPage) {
         m_currentPage = currentPage;
+        m_documentView->setCurrentPage(m_currentPage);
         m_navigationPanel->setCurrentPage(m_currentPage);
         m_statusBar->setCurrentPage(m_currentPage, m_session->pageCount());
         updateStatusBar(m_currentPage);
@@ -820,7 +599,11 @@ void MainWindow::scheduleVisiblePages(bool updateCurrentPage)
     }
 
     if (!needed.isEmpty()) {
-        m_worker->setPendingRenders(needed, m_viewport->scale(), m_viewport->devicePixelRatioF(), m_documentGeneration);
+        m_worker->setPendingRenders(
+            needed,
+            m_documentView->scale(),
+            m_documentView->viewportDevicePixelRatio(),
+            m_documentGeneration);
         m_hasPendingRenders = true;
     } else if (m_hasPendingRenders) {
         m_worker->clearPendingRenders();
@@ -859,7 +642,7 @@ void MainWindow::updateDocumentActions()
     const bool hasPages = isOpen && pageCount > 0;
 
     m_closeAction->setEnabled(isOpen);
-    m_copyAction->setEnabled(isOpen && m_viewport->hasSelection());
+    m_copyAction->setEnabled(isOpen && m_documentView->hasSelection());
     m_selectAllAction->setEnabled(hasPages);
     m_zoomInAction->setEnabled(isOpen);
     m_zoomOutAction->setEnabled(isOpen);
