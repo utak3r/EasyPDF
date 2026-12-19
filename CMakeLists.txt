@@ -39,6 +39,7 @@ add_executable(EasyPDF WIN32
     src/main.cpp
     src/render/PageTileCache.h
     src/render/PageTileCache.cpp
+    src/render/PdfTypes.h
     src/render/PdfWorker.h
     src/render/PdfWorker.cpp
     src/ui/MainWindow.h

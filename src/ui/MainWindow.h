@@ -31,6 +31,7 @@ class QScrollArea;
 class QSplitter;
 class ToolsPanel;
 class ViewerStatusBar;
+struct PageText;
 struct TocItem;
 
 class MainWindow final : public QMainWindow {
@@ -62,6 +63,9 @@ private slots:
     void onPageRendered(int pageIndex, double scale, double devicePixelRatio, const QImage& image, qint64 elapsedMs);
     void onPageRenderFailed(int pageIndex, const QString& errorMessage);
     void onThumbnailRendered(int pageIndex, double devicePixelRatio, const QImage& image, quint64 generation);
+    void onPageTextReady(int pageIndex, const PageText& pageText, quint64 generation);
+    void onCopyRequested();
+    void onSelectAllRequested();
     void onFitWidthToggled(bool checked);
     void onFitPageToggled(bool checked);
 
@@ -104,6 +108,8 @@ private:
     ViewerStatusBar* m_statusBar = nullptr;
 
     QAction* m_closeAction = nullptr;
+    QAction* m_copyAction = nullptr;
+    QAction* m_selectAllAction = nullptr;
     QAction* m_zoomInAction = nullptr;
     QAction* m_zoomOutAction = nullptr;
     QAction* m_actualSizeAction = nullptr;

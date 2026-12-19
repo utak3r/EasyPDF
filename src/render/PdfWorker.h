@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "render/PdfTypes.h"
+
 #include <QImage>
 #include <QList>
 #include <QObject>
@@ -10,13 +12,6 @@
 #include <QString>
 #include <QThread>
 #include <QtGlobal>
-
-struct TocItem {
-    QString title;
-    int pageIndex = -1;
-    bool expanded = false;
-    QList<TocItem> children;
-};
 
 class PdfWorker final : public QObject {
     Q_OBJECT
@@ -41,6 +36,9 @@ public:
     void setPendingThumbnails(const QList<int>& pageIndices, int maxWidthPx, double devicePixelRatio, quint64 generation);
     void clearPendingThumbnails();
 
+    // Lazily extracts character text and bounding boxes for a single page.
+    void requestPageText(int pageIndex, quint64 generation);
+
 signals:
     void documentOpened(
         const QString& filePath,
@@ -51,6 +49,7 @@ signals:
     void pageRendered(int pageIndex, double scale, double devicePixelRatio, const QImage& image, qint64 elapsedMs);
     void pageRenderFailed(int pageIndex, const QString& errorMessage);
     void thumbnailRendered(int pageIndex, double devicePixelRatio, const QImage& image, quint64 generation);
+    void pageTextReady(int pageIndex, const PageText& pageText, quint64 generation);
 
 private:
     class WorkerImpl;
