@@ -35,6 +35,7 @@ public:
     void showMessage(const QString& text, bool resetZoom);
     void updatePage(int pageIndex);
     void setPageText(int pageIndex, const PageText& pageText);
+    void setPageImages(int pageIndex, const QList<PageImageRegion>& images);
 
     bool hasSelection() const noexcept;
     QString selectedText() const;
@@ -63,6 +64,7 @@ signals:
     void pageTextRequested(int pageIndex);
     void selectionChanged(bool hasSelection);
     void copyRequested();
+    void saveImageRequested(int pageIndex, const QList<int>& objectPath);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

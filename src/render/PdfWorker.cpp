@@ -6,12 +6,15 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QMetaObject>
+#include <QTransform>
 
 #include <fpdf_doc.h>
+#include <fpdf_edit.h>
 #include <fpdf_text.h>
 #include <fpdfview.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -19,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
@@ -31,6 +35,8 @@ constexpr double kFallbackPageWidthPt = 612.0;
 constexpr double kFallbackPageHeightPt = 792.0;
 constexpr int kMaxTocDepth = 64;
 constexpr int kMaxTocItems = 10000;
+constexpr int kMaxFormDepth = 32;
+constexpr int kMaxPageImageObjects = 10000;
 
 struct RenderRequest {
     int pageIndex = 0;
@@ -176,6 +182,238 @@ QList<TocItem> extractTableOfContents(FPDF_DOCUMENT doc, int pageCount)
     int totalItems = 0;
     std::unordered_set<FPDF_BOOKMARK> visited;
     return extractBookmarksRecursive(doc, nullptr, pageCount, 0, totalItems, visited);
+}
+
+std::optional<QPointF> pdfPointToPagePt(
+    FPDF_PAGE page,
+    int scaledWidth,
+    int scaledHeight,
+    double coordScale,
+    const QPointF& pdfPt)
+{
+    int devX = 0;
+    int devY = 0;
+    if (!FPDF_PageToDevice(page, 0, 0, scaledWidth, scaledHeight, 0, pdfPt.x(), pdfPt.y(), &devX, &devY)) {
+        return std::nullopt;
+    }
+    return QPointF(static_cast<qreal>(devX) / coordScale, static_cast<qreal>(devY) / coordScale);
+}
+
+void collectPageImagesRecursive(
+    FPDF_PAGE page,
+    FPDF_PAGEOBJECT obj,
+    int scaledWidth,
+    int scaledHeight,
+    double coordScale,
+    const QTransform& parentTransform,
+    int depth,
+    int& visitedObjects,
+    QList<int>& currentPath,
+    QList<PageImageRegion>& outRegions)
+{
+    if (!obj || depth >= kMaxFormDepth || visitedObjects >= kMaxPageImageObjects) {
+        return;
+    }
+    ++visitedObjects;
+
+    const int type = FPDFPageObj_GetType(obj);
+    if (type == FPDF_PAGEOBJ_IMAGE) {
+        std::array<QPointF, 4> pdfCorners;
+        FS_MATRIX m{};
+        if (FPDFPageObj_GetMatrix(obj, &m)) {
+            const QTransform total = QTransform(m.a, m.b, m.c, m.d, m.e, m.f) * parentTransform;
+            pdfCorners = {
+                total.map(QPointF(0.0, 0.0)),
+                total.map(QPointF(1.0, 0.0)),
+                total.map(QPointF(1.0, 1.0)),
+                total.map(QPointF(0.0, 1.0)),
+            };
+        } else {
+            float left = 0.0f;
+            float bottom = 0.0f;
+            float right = 0.0f;
+            float top = 0.0f;
+            if (!FPDFPageObj_GetBounds(obj, &left, &bottom, &right, &top)) {
+                return;
+            }
+            pdfCorners = {
+                parentTransform.map(QPointF(left, bottom)),
+                parentTransform.map(QPointF(right, bottom)),
+                parentTransform.map(QPointF(right, top)),
+                parentTransform.map(QPointF(left, top)),
+            };
+        }
+
+        QPolygonF quadPt;
+        quadPt.reserve(4);
+        for (const QPointF& corner : pdfCorners) {
+            const auto pt = pdfPointToPagePt(page, scaledWidth, scaledHeight, coordScale, corner);
+            if (!pt.has_value()) {
+                return;
+            }
+            quadPt.append(*pt);
+        }
+
+        const QRectF boundsPt = quadPt.boundingRect();
+        if (boundsPt.width() > 0.0 && boundsPt.height() > 0.0) {
+            outRegions.append(PageImageRegion{currentPath, std::move(quadPt), boundsPt});
+        }
+        return;
+    }
+
+    if (type == FPDF_PAGEOBJ_FORM) {
+        FS_MATRIX m{};
+        const QTransform formTransform = FPDFPageObj_GetMatrix(obj, &m)
+            ? (QTransform(m.a, m.b, m.c, m.d, m.e, m.f) * parentTransform)
+            : parentTransform;
+
+        const int childCount = FPDFFormObj_CountObjects(obj);
+        for (int i = 0; i < childCount && visitedObjects < kMaxPageImageObjects; ++i) {
+            FPDF_PAGEOBJECT child = FPDFFormObj_GetObject(obj, static_cast<unsigned long>(i));
+            if (!child) {
+                continue;
+            }
+            currentPath.append(i);
+            collectPageImagesRecursive(
+                page,
+                child,
+                scaledWidth,
+                scaledHeight,
+                coordScale,
+                formTransform,
+                depth + 1,
+                visitedObjects,
+                currentPath,
+                outRegions);
+            currentPath.removeLast();
+        }
+    }
+}
+
+QList<PageImageRegion> extractPageImages(FPDF_PAGE page)
+{
+    QList<PageImageRegion> regions;
+    const double pageWidthPt = FPDF_GetPageWidthF(page);
+    const double pageHeightPt = FPDF_GetPageHeightF(page);
+    if (!std::isfinite(pageWidthPt) || !std::isfinite(pageHeightPt)
+        || pageWidthPt <= 0.0 || pageHeightPt <= 0.0) {
+        return regions;
+    }
+
+    const double maxDimPt = std::max(pageWidthPt, pageHeightPt);
+    const double coordScale = std::min(16.0, 1000000.0 / maxDimPt);
+    const int scaledWidth = std::max(1, static_cast<int>(std::llround(pageWidthPt * coordScale)));
+    const int scaledHeight = std::max(1, static_cast<int>(std::llround(pageHeightPt * coordScale)));
+
+    const int count = FPDFPage_CountObjects(page);
+    int visitedObjects = 0;
+    QList<int> path;
+    path.reserve(4);
+    const QTransform identity;
+    for (int i = 0; i < count && visitedObjects < kMaxPageImageObjects; ++i) {
+        FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+        if (!obj) {
+            continue;
+        }
+        path.append(i);
+        collectPageImagesRecursive(
+            page,
+            obj,
+            scaledWidth,
+            scaledHeight,
+            coordScale,
+            identity,
+            0,
+            visitedObjects,
+            path,
+            regions);
+        path.removeLast();
+    }
+    return regions;
+}
+
+QImage fpdfBitmapToQImage(FPDF_BITMAP bmp)
+{
+    if (!bmp) {
+        return {};
+    }
+    const int width = FPDFBitmap_GetWidth(bmp);
+    const int height = FPDFBitmap_GetHeight(bmp);
+    const int stride = FPDFBitmap_GetStride(bmp);
+    const int format = FPDFBitmap_GetFormat(bmp);
+    const auto* buf = static_cast<const uchar*>(FPDFBitmap_GetBuffer(bmp));
+    if (width <= 0 || height <= 0 || stride <= 0 || !buf) {
+        return {};
+    }
+
+    QImage::Format qFmt = QImage::Format_Invalid;
+    switch (format) {
+    case FPDFBitmap_BGRA:
+        qFmt = QImage::Format_ARGB32;
+        break;
+    case FPDFBitmap_BGRx:
+        qFmt = QImage::Format_RGB32;
+        break;
+    case FPDFBitmap_BGR:
+        qFmt = QImage::Format_BGR888;
+        break;
+    case FPDFBitmap_Gray:
+        qFmt = QImage::Format_Grayscale8;
+        break;
+    default:
+        return {};
+    }
+
+    return QImage(buf, width, height, stride, qFmt).copy();
+}
+
+QByteArray tryExtractRawJpeg(FPDF_PAGE page, FPDF_PAGEOBJECT imgObj)
+{
+    if (FPDFPageObj_HasTransparency(imgObj)) {
+        return {};
+    }
+    if (FPDFImageObj_GetImageFilterCount(imgObj) != 1) {
+        return {};
+    }
+
+    const unsigned long filterLen = FPDFImageObj_GetImageFilter(imgObj, 0, nullptr, 0);
+    if (filterLen == 0) {
+        return {};
+    }
+    std::string filterName(filterLen, '\0');
+    FPDFImageObj_GetImageFilter(imgObj, 0, filterName.data(), filterLen);
+    while (!filterName.empty() && filterName.back() == '\0') {
+        filterName.pop_back();
+    }
+    if (filterName != "DCTDecode") {
+        return {};
+    }
+
+    FPDF_IMAGEOBJ_METADATA meta{};
+    if (!FPDFImageObj_GetImageMetadata(imgObj, page, &meta)) {
+        return {};
+    }
+    if (meta.colorspace != FPDF_COLORSPACE_DEVICERGB
+        && meta.colorspace != FPDF_COLORSPACE_DEVICEGRAY) {
+        return {};
+    }
+
+    const unsigned long rawLen = FPDFImageObj_GetImageDataRaw(imgObj, nullptr, 0);
+    if (rawLen < 2 || rawLen > static_cast<unsigned long>(kMaxBitmapBytes)) {
+        return {};
+    }
+
+    QByteArray raw(static_cast<qsizetype>(rawLen), Qt::Uninitialized);
+    const unsigned long written = FPDFImageObj_GetImageDataRaw(imgObj, raw.data(), rawLen);
+    if (written != rawLen) {
+        return {};
+    }
+
+    // Verify JPEG SOI marker (0xFF 0xD8).
+    if (static_cast<unsigned char>(raw[0]) != 0xFF || static_cast<unsigned char>(raw[1]) != 0xD8) {
+        return {};
+    }
+    return raw;
 }
 
 } // namespace
@@ -365,6 +603,91 @@ public:
         emit m_owner->pageTextReady(pageIndex, result, generation);
     }
 
+    void extractImage(int pageIndex, const QList<int>& objectPath, quint64 generation)
+    {
+        if (!m_document) {
+            emit m_owner->imageExtractFailed(pageIndex, QStringLiteral("No PDF document is open."), generation);
+            return;
+        }
+        if (objectPath.isEmpty()) {
+            emit m_owner->imageExtractFailed(pageIndex, QStringLiteral("Invalid image object reference."), generation);
+            return;
+        }
+
+        UniqueFpdfPage page(FPDF_LoadPage(m_document.get(), pageIndex));
+        if (!page) {
+            emit m_owner->imageExtractFailed(
+                pageIndex,
+                QStringLiteral("Failed to load page %1.").arg(pageIndex + 1),
+                generation);
+            return;
+        }
+
+        const int topIdx = objectPath[0];
+        if (topIdx < 0 || topIdx >= FPDFPage_CountObjects(page.get())) {
+            emit m_owner->imageExtractFailed(pageIndex, QStringLiteral("Image object not found on page."), generation);
+            return;
+        }
+
+        FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page.get(), topIdx);
+        for (qsizetype d = 1; d < objectPath.size(); ++d) {
+            if (!obj || FPDFPageObj_GetType(obj) != FPDF_PAGEOBJ_FORM) {
+                emit m_owner->imageExtractFailed(pageIndex, QStringLiteral("Image parent form object not found."), generation);
+                return;
+            }
+            const int childIdx = objectPath[d];
+            if (childIdx < 0 || childIdx >= FPDFFormObj_CountObjects(obj)) {
+                emit m_owner->imageExtractFailed(pageIndex, QStringLiteral("Nested image object not found."), generation);
+                return;
+            }
+            obj = FPDFFormObj_GetObject(obj, static_cast<unsigned long>(childIdx));
+        }
+
+        if (!obj || FPDFPageObj_GetType(obj) != FPDF_PAGEOBJ_IMAGE) {
+            emit m_owner->imageExtractFailed(pageIndex, QStringLiteral("Target object is not an image."), generation);
+            return;
+        }
+
+        ExtractedImage result;
+        result.rawJpegData = tryExtractRawJpeg(page.get(), obj);
+
+        if (result.rawJpegData.isEmpty()) {
+            // Set the object's matrix on this ephemeral page handle to its native
+            // unrotated pixel dimensions (capped to kMaxBitmapBytes) so
+            // FPDFImageObj_GetRenderedBitmap outputs native pixels with /SMask alpha
+            // and ICC/CMYK color conversion instead of page-point size.
+            unsigned int nativeW = 0;
+            unsigned int nativeH = 0;
+            if (FPDFImageObj_GetImagePixelSize(obj, &nativeW, &nativeH)
+                && nativeW > 0 && nativeH > 0) {
+                double targetW = static_cast<double>(nativeW);
+                double targetH = static_cast<double>(nativeH);
+                const double maxPixels = static_cast<double>(kMaxBitmapBytes / 4);
+                const double projectedPixels = targetW * targetH;
+                if (projectedPixels > maxPixels) {
+                    const double factor = std::sqrt(maxPixels / projectedPixels);
+                    targetW = std::max(1.0, std::floor(targetW * factor));
+                    targetH = std::max(1.0, std::floor(targetH * factor));
+                }
+                const FS_MATRIX nativeMatrix{
+                    static_cast<float>(targetW), 0.0f,
+                    0.0f, static_cast<float>(targetH),
+                    0.0f, 0.0f};
+                FPDFPageObj_SetMatrix(obj, &nativeMatrix);
+            }
+
+            UniqueFpdfBitmap bmp(FPDFImageObj_GetRenderedBitmap(m_document.get(), page.get(), obj));
+            result.image = fpdfBitmapToQImage(bmp.get());
+        }
+
+        if (result.image.isNull() && result.rawJpegData.isEmpty()) {
+            emit m_owner->imageExtractFailed(pageIndex, QStringLiteral("Failed to decode image from PDF."), generation);
+            return;
+        }
+
+        emit m_owner->imageExtracted(pageIndex, result, generation);
+    }
+
     void clearAllPending()
     {
         std::scoped_lock lock(m_queueMutex);
@@ -375,6 +698,7 @@ public:
     void closeDocument()
     {
         clearAllPending();
+        m_imageLayoutSentPages.clear();
         m_document.reset();
         m_file.reset();
     }
@@ -382,6 +706,7 @@ public:
     void openDocument(const QString& filePath, quint64 generation)
     {
         clearAllPending();
+        m_imageLayoutSentPages.clear();
         m_document.reset();
         m_file.reset();
 
@@ -603,6 +928,11 @@ private:
 
         image.setDevicePixelRatio(devicePixelRatio);
         emit m_owner->pageRendered(pageIndex, scale, devicePixelRatio, image, timer.elapsed(), generation);
+
+        if (m_imageLayoutSentPages.insert(pageIndex).second) {
+            const QList<PageImageRegion> images = extractPageImages(page.get());
+            emit m_owner->pageImagesReady(pageIndex, images, generation);
+        }
     }
 
     void renderThumbnail(int pageIndex, int maxWidthPx, double devicePixelRatio, quint64 generation)
@@ -684,6 +1014,7 @@ private:
     std::unique_ptr<QFile> m_file;
     FPDF_FILEACCESS m_fileAccess{};
     UniqueFpdfDocument m_document;
+    std::unordered_set<int> m_imageLayoutSentPages;
 };
 
 PdfWorker::PdfWorker(QObject* parent)
@@ -750,5 +1081,15 @@ void PdfWorker::requestPageText(int pageIndex, quint64 generation)
     QMetaObject::invokeMethod(
         m_impl,
         [impl = m_impl, pageIndex, generation]() { impl->extractPageText(pageIndex, generation); },
+        Qt::QueuedConnection);
+}
+
+void PdfWorker::extractImage(int pageIndex, const QList<int>& objectPath, quint64 generation)
+{
+    QMetaObject::invokeMethod(
+        m_impl,
+        [impl = m_impl, pageIndex, objectPath, generation]() {
+            impl->extractImage(pageIndex, objectPath, generation);
+        },
         Qt::QueuedConnection);
 }

@@ -141,6 +141,67 @@ private slots:
         QVERIFY(vp.hasSelection());
         QCOMPARE(vp.selectedText(), QStringLiteral("Hell"));
     }
+
+    void imageHitTestZOrderAndRotatedQuad()
+    {
+        PageTileCache cache;
+        PageViewport vp(&cache);
+        vp.setDocumentPages({QSizeF(200, 200)}, 1.0);
+        vp.resize(300, 300);
+
+        auto makeRectRegion = [](const QList<int>& path, const QRectF& rect) {
+            PageImageRegion r;
+            r.objectPath = path;
+            r.quadPt = QPolygonF({rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()});
+            r.boundsPt = rect;
+            return r;
+        };
+
+        // Overlapping bottom & top images + a rotated diamond image
+        PageImageRegion diamond;
+        diamond.objectPath = {2, 0};
+        diamond.quadPt = QPolygonF({
+            QPointF(150, 110),
+            QPointF(180, 140),
+            QPointF(150, 170),
+            QPointF(120, 140),
+        });
+        diamond.boundsPt = diamond.quadPt.boundingRect();
+
+        vp.setPageImages(0, {
+            makeRectRegion({0}, QRectF(10, 10, 80, 80)),
+            makeRectRegion({1}, QRectF(50, 50, 60, 60)),
+            diamond,
+        });
+
+        const qreal pageLeft = (vp.width() - 200.0) * 0.5;
+        const qreal pageTop = vp.pageTop(0);
+
+        // Non-overlapping region of bottom image
+        int hitPage = -1;
+        auto hit = vp.imageObjectPathAtPos(QPointF(pageLeft + 20, pageTop + 20), &hitPage);
+        QVERIFY(hit.has_value());
+        QCOMPARE(hitPage, 0);
+        QCOMPARE(*hit, QList<int>({0}));
+
+        // Overlapping region picks topmost image ({1})
+        hit = vp.imageObjectPathAtPos(QPointF(pageLeft + 65, pageTop + 65), &hitPage);
+        QVERIFY(hit.has_value());
+        QCOMPARE(*hit, QList<int>({1}));
+
+        // Center of rotated diamond hits
+        hit = vp.imageObjectPathAtPos(QPointF(pageLeft + 150, pageTop + 140), &hitPage);
+        QVERIFY(hit.has_value());
+        QCOMPARE(*hit, QList<int>({2, 0}));
+
+        // Corner of diamond's AABB (outside actual rotated quad) misses
+        hit = vp.imageObjectPathAtPos(QPointF(pageLeft + 122, pageTop + 112), &hitPage);
+        QVERIFY(!hit.has_value());
+
+        // Outside all images misses
+        hit = vp.imageObjectPathAtPos(QPointF(pageLeft + 10, pageTop + 190), &hitPage);
+        QVERIFY(!hit.has_value());
+    }
 };
 
 QTEST_MAIN(TestPageViewport)

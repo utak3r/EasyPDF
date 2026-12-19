@@ -47,6 +47,7 @@ DocumentView::DocumentView(
     connect(m_viewport, &PageViewport::pageTextRequested, this, &DocumentView::pageTextRequested);
     connect(m_viewport, &PageViewport::selectionChanged, this, &DocumentView::selectionChanged);
     connect(m_viewport, &PageViewport::copyRequested, this, &DocumentView::copyRequested);
+    connect(m_viewport, &PageViewport::saveImageRequested, this, &DocumentView::saveImageRequested);
     connect(m_viewport, &PageViewport::dragAutoScrollRequested, this, &DocumentView::handleAutoScroll);
 }
 
@@ -97,6 +98,11 @@ void DocumentView::updatePage(int pageIndex)
 void DocumentView::setPageText(int pageIndex, const PageText& pageText)
 {
     m_viewport->setPageText(pageIndex, pageText);
+}
+
+void DocumentView::setPageImages(int pageIndex, const QList<PageImageRegion>& images)
+{
+    m_viewport->setPageImages(pageIndex, images);
 }
 
 bool DocumentView::hasSelection() const noexcept
