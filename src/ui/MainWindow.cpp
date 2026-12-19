@@ -212,7 +212,8 @@ void MainWindow::onAboutRequested()
 void MainWindow::onDocumentOpened(
     const QString& filePath,
     const QList<QSizeF>& pageSizesPt,
-    const QString& pdfVersion)
+    const QString& pdfVersion,
+    const QList<TocItem>& toc)
 {
     if (m_pendingOpenPath.isEmpty() || filePath != m_pendingOpenPath) {
         return;
@@ -246,6 +247,7 @@ void MainWindow::onDocumentOpened(
     }
 
     m_navigationPanel->setDocumentPages(pageSizesPt);
+    m_navigationPanel->setDocumentToc(toc);
     m_navigationPanel->setCurrentPage(m_currentPage);
     m_toolsPanel->setDocumentOpen(true);
     m_statusBar->setDocumentOpen(true, m_session->pageCount());
