@@ -28,16 +28,16 @@ bool isWordChar(QChar ch) noexcept
     return ch.isLetterOrNumber() || ch == QLatin1Char('_');
 }
 
-// Returns the caret index in [0, text.size()] closest to pagePt.
+// Returns the character index closest to pagePt, or -1 if no character rects exist.
 // If exactHitOut is non-null, it is set true when pagePt lies directly inside a char box.
-int hitTestCaretIndex(const PageText& pageText, const QPointF& pagePt, bool* exactHitOut = nullptr)
+int hitTestCharIndex(const PageText& pageText, const QPointF& pagePt, bool* exactHitOut = nullptr)
 {
     if (exactHitOut) {
         *exactHitOut = false;
     }
     const qsizetype count = pageText.charRectsPt.size();
     if (count == 0) {
-        return 0;
+        return -1;
     }
 
     int bestIdx = -1;
@@ -53,22 +53,13 @@ int hitTestCaretIndex(const PageText& pageText, const QPointF& pagePt, bool* exa
             if (exactHitOut) {
                 *exactHitOut = true;
             }
-            return static_cast<int>(pagePt.x() > r.center().x() ? i + 1 : i);
+            return static_cast<int>(i);
         }
 
-        double dy = 0.0;
-        if (pagePt.y() < r.top()) {
-            dy = r.top() - pagePt.y();
-        } else if (pagePt.y() > r.bottom()) {
-            dy = pagePt.y() - r.bottom();
-        }
-
-        double dx = 0.0;
-        if (pagePt.x() < r.left()) {
-            dx = r.left() - pagePt.x();
-        } else if (pagePt.x() > r.right()) {
-            dx = pagePt.x() - r.right();
-        }
+        const double dy = (pagePt.y() < r.top()) ? (r.top() - pagePt.y())
+                        : (pagePt.y() > r.bottom()) ? (pagePt.y() - r.bottom()) : 0.0;
+        const double dx = (pagePt.x() < r.left()) ? (r.left() - pagePt.x())
+                        : (pagePt.x() > r.right()) ? (pagePt.x() - r.right()) : 0.0;
 
         // Prioritize the closest line vertically, then closest character horizontally.
         if (dy < bestDistY - 1.0 || (std::abs(dy - bestDistY) <= 1.0 && dx < bestDistX)) {
@@ -78,46 +69,22 @@ int hitTestCaretIndex(const PageText& pageText, const QPointF& pagePt, bool* exa
         }
     }
 
-    if (bestIdx < 0) {
+    return bestIdx;
+}
+
+// Returns the caret index in [0, text.size()] closest to pagePt.
+int hitTestCaretIndex(const PageText& pageText, const QPointF& pagePt, bool* exactHitOut = nullptr)
+{
+    const int idx = hitTestCharIndex(pageText, pagePt, exactHitOut);
+    if (idx < 0) {
         return 0;
     }
-    const QRectF& bestRect = pageText.charRectsPt[bestIdx];
-    const bool rightHalf = pagePt.x() > bestRect.center().x();
-    int caret = rightHalf ? bestIdx + 1 : bestIdx;
+    const bool rightHalf = pagePt.x() > pageText.charRectsPt[idx].center().x();
+    int caret = rightHalf ? idx + 1 : idx;
     if (caret > 0 && caret < pageText.text.size() && pageText.text[caret].isLowSurrogate()) {
         caret = rightHalf ? caret + 1 : caret - 1;
     }
     return caret;
-}
-
-int hitTestCharForWord(const PageText& pageText, const QPointF& pagePt)
-{
-    const qsizetype count = pageText.charRectsPt.size();
-    if (count == 0) {
-        return -1;
-    }
-    int bestIdx = -1;
-    double bestDistY = std::numeric_limits<double>::max();
-    double bestDistX = std::numeric_limits<double>::max();
-    for (qsizetype i = 0; i < count; ++i) {
-        const QRectF& r = pageText.charRectsPt[i];
-        if (r.isEmpty()) {
-            continue;
-        }
-        if (r.contains(pagePt)) {
-            return static_cast<int>(i);
-        }
-        const double dy = (pagePt.y() < r.top()) ? (r.top() - pagePt.y())
-                        : (pagePt.y() > r.bottom()) ? (pagePt.y() - r.bottom()) : 0.0;
-        const double dx = (pagePt.x() < r.left()) ? (r.left() - pagePt.x())
-                        : (pagePt.x() > r.right()) ? (pagePt.x() - r.right()) : 0.0;
-        if (dy < bestDistY - 1.0 || (std::abs(dy - bestDistY) <= 1.0 && dx < bestDistX)) {
-            bestDistY = dy;
-            bestDistX = dx;
-            bestIdx = static_cast<int>(i);
-        }
-    }
-    return bestIdx;
 }
 
 } // namespace
@@ -502,7 +469,7 @@ void PageViewport::mouseDoubleClickEvent(QMouseEvent* event)
 
     const QRectF r = pageRect(pageIdx);
     const QPointF pagePt = (event->position() - r.topLeft()) / m_scale;
-    const int idx = hitTestCharForWord(*it, pagePt);
+    const int idx = hitTestCharIndex(*it, pagePt);
     if (idx < 0 || idx >= it->text.size()) {
         return;
     }

@@ -3,29 +3,15 @@
 
 #pragma once
 
+#include "render/PdfTypes.h"
+
 #include <QImage>
 #include <QList>
 #include <QObject>
-#include <QRectF>
 #include <QSizeF>
 #include <QString>
 #include <QThread>
 #include <QtGlobal>
-
-struct TocItem {
-    QString title;
-    int pageIndex = -1;
-    bool expanded = false;
-    QList<TocItem> children;
-};
-
-struct PageText {
-    int pageIndex = -1;
-    QString text;
-    // Parallel to text.size() (UTF-16 code units). Each rect is in top-down
-    // PDF page coordinates (points), matching FPDF_RenderPageBitmap space.
-    QList<QRectF> charRectsPt;
-};
 
 class PdfWorker final : public QObject {
     Q_OBJECT

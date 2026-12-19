@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "render/PdfWorker.h"
+#include "render/PdfTypes.h"
 
 #include <QHash>
 #include <QList>
