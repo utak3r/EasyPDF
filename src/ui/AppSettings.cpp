@@ -17,9 +17,9 @@ QString appSettingsFilePath()
     return QDir(QDir::homePath()).filePath(QStringLiteral(".EasyPDF/settings.ini"));
 }
 
-void loadWindowSettings(QWidget* window, UiLayoutOptions& layoutOptions)
+void loadWindowSettings(QWidget* window, UiLayoutOptions& layoutOptions, const QString& filePath)
 {
-    QSettings settings(appSettingsFilePath(), QSettings::IniFormat);
+    QSettings settings(filePath.isEmpty() ? appSettingsFilePath() : filePath, QSettings::IniFormat);
 
     if (window != nullptr) {
         const QByteArray geometry = settings.value(QStringLiteral("window/geometry")).toByteArray();
@@ -65,9 +65,9 @@ void loadWindowSettings(QWidget* window, UiLayoutOptions& layoutOptions)
     }
 }
 
-void saveWindowSettings(const QWidget* window, const UiLayoutOptions& layoutOptions)
+void saveWindowSettings(const QWidget* window, const UiLayoutOptions& layoutOptions, const QString& filePath)
 {
-    const QString path = appSettingsFilePath();
+    const QString path = filePath.isEmpty() ? appSettingsFilePath() : filePath;
     QDir().mkpath(QFileInfo(path).absolutePath());
 
     QSettings settings(path, QSettings::IniFormat);

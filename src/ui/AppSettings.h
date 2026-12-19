@@ -10,5 +10,5 @@
 class QWidget;
 
 QString appSettingsFilePath();
-void loadWindowSettings(QWidget* window, UiLayoutOptions& layoutOptions);
-void saveWindowSettings(const QWidget* window, const UiLayoutOptions& layoutOptions);
+void loadWindowSettings(QWidget* window, UiLayoutOptions& layoutOptions, const QString& filePath = {});
+void saveWindowSettings(const QWidget* window, const UiLayoutOptions& layoutOptions, const QString& filePath = {});
