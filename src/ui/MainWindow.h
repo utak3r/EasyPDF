@@ -87,8 +87,6 @@ private:
     void setToolsPanelVisible(bool visible);
     void savePanelWidths();
     void applyPanelSizes();
-    void loadSettings();
-    void saveSettings();
 
     void goToPage(int pageIndex);
     void zoomIn(const std::optional<QPointF>& viewportAnchor = std::nullopt);

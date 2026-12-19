@@ -42,6 +42,8 @@ add_executable(EasyPDF WIN32
     src/render/PdfTypes.h
     src/render/PdfWorker.h
     src/render/PdfWorker.cpp
+    src/ui/AppSettings.h
+    src/ui/AppSettings.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
     src/ui/NavigationPanel.h
@@ -61,6 +63,8 @@ add_executable(EasyPDF WIN32
     src/ui/UiLayoutOptions.h
     src/ui/ViewerStatusBar.h
     src/ui/ViewerStatusBar.cpp
+    src/ui/ZoomHelpers.h
+    src/ui/ZoomHelpers.cpp
     resources/resources.qrc
     resources/EasyPDF.rc
 )

@@ -6,17 +6,18 @@
 #include "core/DocumentSession.h"
 #include "render/PageTileCache.h"
 #include "render/PdfWorker.h"
+#include "ui/AppSettings.h"
 #include "ui/NavigationPanel.h"
 #include "ui/PageViewport.h"
 #include "ui/ThumbnailModel.h"
 #include "ui/ToolsPanel.h"
 #include "ui/ViewerStatusBar.h"
+#include "ui/ZoomHelpers.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
-#include <QDir>
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -28,34 +29,23 @@
 #include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QWheelEvent>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
 
 namespace {
 
-constexpr double kBaseScale = 96.0 / 72.0;
 constexpr std::size_t kThumbnailCacheMaxBytes = 32ULL * 1024 * 1024;
-constexpr std::array<double, 13> kZoomSteps = {
-    25.0, 33.0, 50.0, 67.0, 75.0, 90.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0, 400.0
-};
 
 QString emptyViewportMessage()
 {
     return QStringLiteral("Open a PDF file (Ctrl+O) or pass a file path on the command line.");
-}
-
-QString settingsFilePath()
-{
-    return QDir(QDir::homePath()).filePath(QStringLiteral(".EasyPDF/settings.ini"));
 }
 
 } // namespace
@@ -84,7 +74,7 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     connect(m_worker.get(), &PdfWorker::thumbnailRendered, this, &MainWindow::onThumbnailRendered);
     connect(m_worker.get(), &PdfWorker::pageTextReady, this, &MainWindow::onPageTextReady);
 
-    loadSettings();
+    loadWindowSettings(this, m_layoutOptions);
 
     m_navigationPanel->setVisible(m_layoutOptions.showNavigationPanel);
     m_toolsPanel->setVisible(m_layoutOptions.showToolsPanel);
@@ -175,7 +165,8 @@ void MainWindow::closeDocument()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    saveSettings();
+    savePanelWidths();
+    saveWindowSettings(this, m_layoutOptions);
     QMainWindow::closeEvent(event);
 }
 
@@ -685,66 +676,6 @@ void MainWindow::applyPanelSizes()
     m_splitter->setSizes({navWidth, centerWidth, toolsWidth});
 }
 
-void MainWindow::loadSettings()
-{
-    QSettings settings(settingsFilePath(), QSettings::IniFormat);
-
-    const QByteArray geometry = settings.value(QStringLiteral("window/geometry")).toByteArray();
-    if (!geometry.isEmpty()) {
-        restoreGeometry(geometry);
-    }
-
-    m_layoutOptions.showNavigationPanel = settings.value(
-        QStringLiteral("panels/navigationVisible"),
-        m_layoutOptions.showNavigationPanel).toBool();
-    m_layoutOptions.showToolsPanel = settings.value(
-        QStringLiteral("panels/toolsVisible"),
-        m_layoutOptions.showToolsPanel).toBool();
-    const int maxPanelWidth = std::max(1, std::min(600, width() / 2));
-    m_layoutOptions.navigationPanelWidth = std::clamp(
-        settings.value(
-            QStringLiteral("panels/navigationWidth"),
-            m_layoutOptions.navigationPanelWidth).toInt(),
-        1,
-        maxPanelWidth);
-    m_layoutOptions.toolsPanelWidth = std::clamp(
-        settings.value(
-            QStringLiteral("panels/toolsWidth"),
-            m_layoutOptions.toolsPanelWidth).toInt(),
-        1,
-        maxPanelWidth);
-
-    if (m_layoutOptions.showNavigationPanel && m_layoutOptions.showToolsPanel) {
-        const int maxTotalWidth = std::max(2, width() - 200);
-        const int totalPanelWidth = m_layoutOptions.navigationPanelWidth + m_layoutOptions.toolsPanelWidth;
-        if (totalPanelWidth > maxTotalWidth) {
-            const double scale = static_cast<double>(maxTotalWidth) / static_cast<double>(totalPanelWidth);
-            m_layoutOptions.navigationPanelWidth = std::max(
-                1,
-                static_cast<int>(std::round(m_layoutOptions.navigationPanelWidth * scale)));
-            m_layoutOptions.toolsPanelWidth = std::max(
-                1,
-                maxTotalWidth - m_layoutOptions.navigationPanelWidth);
-        }
-    }
-}
-
-void MainWindow::saveSettings()
-{
-    savePanelWidths();
-
-    const QString path = settingsFilePath();
-    QDir().mkpath(QFileInfo(path).absolutePath());
-
-    QSettings settings(path, QSettings::IniFormat);
-    settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
-    settings.setValue(QStringLiteral("panels/navigationVisible"), m_layoutOptions.showNavigationPanel);
-    settings.setValue(QStringLiteral("panels/toolsVisible"), m_layoutOptions.showToolsPanel);
-    settings.setValue(QStringLiteral("panels/navigationWidth"), m_layoutOptions.navigationPanelWidth);
-    settings.setValue(QStringLiteral("panels/toolsWidth"), m_layoutOptions.toolsPanelWidth);
-    settings.sync();
-}
-
 void MainWindow::goToPage(int pageIndex)
 {
     if (!m_session->isOpen() || m_session->pageCount() <= 0) {
@@ -775,15 +706,7 @@ void MainWindow::zoomIn(const std::optional<QPointF>& viewportAnchor)
     if (!m_session->isOpen()) {
         return;
     }
-
-    double nextZoom = kMaxZoomPercent;
-    for (double step : kZoomSteps) {
-        if (step > m_zoomPercent + 0.1) {
-            nextZoom = step;
-            break;
-        }
-    }
-    setCustomZoomPercent(nextZoom, viewportAnchor);
+    setCustomZoomPercent(nextZoomStep(m_zoomPercent), viewportAnchor);
 }
 
 void MainWindow::zoomOut(const std::optional<QPointF>& viewportAnchor)
@@ -791,15 +714,7 @@ void MainWindow::zoomOut(const std::optional<QPointF>& viewportAnchor)
     if (!m_session->isOpen()) {
         return;
     }
-
-    double prevZoom = kMinZoomPercent;
-    for (auto it = kZoomSteps.crbegin(); it != kZoomSteps.crend(); ++it) {
-        if (*it < m_zoomPercent - 0.1) {
-            prevZoom = *it;
-            break;
-        }
-    }
-    setCustomZoomPercent(prevZoom, viewportAnchor);
+    setCustomZoomPercent(prevZoomStep(m_zoomPercent), viewportAnchor);
 }
 
 void MainWindow::setCustomZoomPercent(double zoomPercent, const std::optional<QPointF>& viewportAnchor)
@@ -881,50 +796,17 @@ std::optional<double> MainWindow::computeFitZoomPercent(ZoomMode mode) const
     }
 
     const int pageIdx = std::clamp(m_currentPage, 0, m_viewport->pageCount() - 1);
-    const QSizeF pagePt = m_viewport->pageSizePt(pageIdx);
-    if (pagePt.width() <= 0.0 || (mode == ZoomMode::FitPage && pagePt.height() <= 0.0)) {
-        return std::nullopt;
-    }
-
     const QSize maxVp = m_scrollArea->maximumViewportSize();
     const QSize vpSize = (maxVp.width() > 0 && maxVp.height() > 0)
         ? maxVp
         : m_scrollArea->viewport()->size();
-    const qreal padding = 2.0 * PageViewport::canvasPadding();
-    const qreal fullAvailW = static_cast<qreal>(vpSize.width()) - padding;
-    const qreal fullAvailH = static_cast<qreal>(vpSize.height()) - padding;
-
-    if (fullAvailW <= 0.0 || (mode == ZoomMode::FitPage && fullAvailH <= 0.0)) {
-        return kMinZoomPercent;
-    }
-
-    qreal availW = fullAvailW;
-    const int vScrollW = std::max(0, m_scrollArea->verticalScrollBar()->sizeHint().width());
-
-    double scale = 0.0;
-    if (mode == ZoomMode::FitWidth) {
-        const double tentativeScale = availW / pagePt.width();
-        const bool needsVScroll = (m_viewport->pageCount() > 1)
-            || (pagePt.height() * tentativeScale + padding > static_cast<qreal>(vpSize.height()));
-        if (needsVScroll) {
-            availW -= static_cast<qreal>(vScrollW);
-            if (availW <= 0.0) {
-                return kMinZoomPercent;
-            }
-        }
-        scale = availW / pagePt.width();
-    } else {
-        if (m_viewport->pageCount() > 1) {
-            availW -= static_cast<qreal>(vScrollW);
-            if (availW <= 0.0) {
-                return kMinZoomPercent;
-            }
-        }
-        scale = std::min(availW / pagePt.width(), fullAvailH / pagePt.height());
-    }
-
-    const double percent = (scale / kBaseScale) * 100.0;
-    return std::clamp(percent, kMinZoomPercent, kMaxZoomPercent);
+    return ::computeFitZoomPercent(
+        mode,
+        m_viewport->pageSizePt(pageIdx),
+        m_viewport->pageCount(),
+        vpSize,
+        m_scrollArea->verticalScrollBar()->sizeHint().width(),
+        PageViewport::canvasPadding());
 }
 
 void MainWindow::syncFitModeActions()
