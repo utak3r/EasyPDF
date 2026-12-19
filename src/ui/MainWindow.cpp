@@ -141,14 +141,14 @@ void MainWindow::openPdf(const QString& filePath)
     m_viewport->setMessage(tr("Loading %1...").arg(fileInfo.fileName()));
     m_statusBar->setStatusText(tr("Opening %1...").arg(filePath));
 
-    m_pendingOpenPath = filePath;
-    m_worker->openDocument(filePath);
+    m_hasPendingOpen = true;
+    m_worker->openDocument(filePath, m_documentGeneration);
 }
 
 void MainWindow::closeDocument()
 {
     ++m_documentGeneration;
-    m_pendingOpenPath.clear();
+    m_hasPendingOpen = false;
     m_worker->closeDocument();
     m_hasPendingRenders = false;
     m_cache->clear();
@@ -231,12 +231,13 @@ void MainWindow::onDocumentOpened(
     const QString& filePath,
     const QList<QSizeF>& pageSizesPt,
     const QString& pdfVersion,
-    const QList<TocItem>& toc)
+    const QList<TocItem>& toc,
+    quint64 generation)
 {
-    if (m_pendingOpenPath.isEmpty() || filePath != m_pendingOpenPath) {
+    if (!m_hasPendingOpen || generation != m_documentGeneration) {
         return;
     }
-    m_pendingOpenPath.clear();
+    m_hasPendingOpen = false;
 
     m_session->setMetadata(static_cast<int>(pageSizesPt.size()), pdfVersion.toStdString());
     setWindowTitle(QStringLiteral("%1 - EasyPDF").arg(QFileInfo(filePath).fileName()));
@@ -276,12 +277,12 @@ void MainWindow::onDocumentOpened(
     scheduleVisiblePages();
 }
 
-void MainWindow::onDocumentOpenFailed(const QString& errorMessage)
+void MainWindow::onDocumentOpenFailed(const QString& errorMessage, quint64 generation)
 {
-    if (m_pendingOpenPath.isEmpty()) {
+    if (!m_hasPendingOpen || generation != m_documentGeneration) {
         return;
     }
-    m_pendingOpenPath.clear();
+    m_hasPendingOpen = false;
 
     ++m_documentGeneration;
     m_worker->clearPendingThumbnails();
@@ -311,9 +312,10 @@ void MainWindow::onPageRendered(
     double scale,
     double devicePixelRatio,
     const QImage& image,
-    qint64 elapsedMs)
+    qint64 elapsedMs,
+    quint64 generation)
 {
-    if (!m_session->isOpen()) {
+    if (!m_session->isOpen() || generation != m_documentGeneration) {
         return;
     }
 
@@ -327,9 +329,9 @@ void MainWindow::onPageRendered(
     }
 }
 
-void MainWindow::onPageRenderFailed(int pageIndex, const QString& errorMessage)
+void MainWindow::onPageRenderFailed(int pageIndex, const QString& errorMessage, quint64 generation)
 {
-    if (!m_session->isOpen()) {
+    if (!m_session->isOpen() || generation != m_documentGeneration) {
         return;
     }
 
@@ -943,7 +945,7 @@ void MainWindow::scheduleVisiblePages(bool updateCurrentPage)
     }
 
     if (!needed.isEmpty()) {
-        m_worker->setPendingRenders(needed, m_viewport->scale(), m_viewport->devicePixelRatioF());
+        m_worker->setPendingRenders(needed, m_viewport->scale(), m_viewport->devicePixelRatioF(), m_documentGeneration);
         m_hasPendingRenders = true;
     } else if (m_hasPendingRenders) {
         m_worker->clearPendingRenders();

@@ -60,10 +60,17 @@ private slots:
         const QString& filePath,
         const QList<QSizeF>& pageSizesPt,
         const QString& pdfVersion,
-        const QList<TocItem>& toc);
-    void onDocumentOpenFailed(const QString& errorMessage);
-    void onPageRendered(int pageIndex, double scale, double devicePixelRatio, const QImage& image, qint64 elapsedMs);
-    void onPageRenderFailed(int pageIndex, const QString& errorMessage);
+        const QList<TocItem>& toc,
+        quint64 generation);
+    void onDocumentOpenFailed(const QString& errorMessage, quint64 generation);
+    void onPageRendered(
+        int pageIndex,
+        double scale,
+        double devicePixelRatio,
+        const QImage& image,
+        qint64 elapsedMs,
+        quint64 generation);
+    void onPageRenderFailed(int pageIndex, const QString& errorMessage, quint64 generation);
     void onThumbnailRendered(int pageIndex, double devicePixelRatio, const QImage& image, quint64 generation);
     void onPageTextReady(int pageIndex, const PageText& pageText, quint64 generation);
     void onCopyRequested();
@@ -126,7 +133,7 @@ private:
     QAction* m_toggleToolsAction = nullptr;
 
     QString m_lastOpenDir;
-    QString m_pendingOpenPath;
+    bool m_hasPendingOpen = false;
     int m_currentPage = 0;
     ZoomMode m_zoomMode = ZoomMode::Custom;
     double m_zoomPercent = 100.0;

@@ -36,6 +36,7 @@ struct RenderRequest {
     int pageIndex = 0;
     double scale = 1.0;
     double devicePixelRatio = 1.0;
+    quint64 generation = 0;
 };
 
 struct ThumbnailRequest {
@@ -205,7 +206,7 @@ public:
         }
     }
 
-    void setPendingRenders(const QList<int>& pageIndices, double scale, double devicePixelRatio)
+    void setPendingRenders(const QList<int>& pageIndices, double scale, double devicePixelRatio, quint64 generation)
     {
         bool shouldSchedule = false;
         {
@@ -213,7 +214,7 @@ public:
             m_pending.clear();
             m_pending.reserve(static_cast<std::size_t>(pageIndices.size()));
             for (const int idx : pageIndices) {
-                m_pending.push_back(RenderRequest{idx, scale, devicePixelRatio});
+                m_pending.push_back(RenderRequest{idx, scale, devicePixelRatio, generation});
             }
             if (!m_pending.empty() && !m_drainScheduled) {
                 m_drainScheduled = true;
@@ -378,7 +379,7 @@ public:
         m_file.reset();
     }
 
-    void openDocument(const QString& filePath)
+    void openDocument(const QString& filePath, quint64 generation)
     {
         clearAllPending();
         m_document.reset();
@@ -387,19 +388,22 @@ public:
         auto file = std::make_unique<QFile>(filePath);
         if (!file->open(QIODevice::ReadOnly)) {
             emit m_owner->documentOpenFailed(
-                QStringLiteral("Failed to open file: %1").arg(filePath));
+                QStringLiteral("Failed to open file: %1").arg(filePath),
+                generation);
             return;
         }
 
         const qint64 fileSize = file->size();
         if (fileSize <= 0) {
             emit m_owner->documentOpenFailed(
-                QStringLiteral("File is empty: %1").arg(filePath));
+                QStringLiteral("File is empty: %1").arg(filePath),
+                generation);
             return;
         }
         if (fileSize > static_cast<qint64>(std::numeric_limits<unsigned long>::max())) {
             emit m_owner->documentOpenFailed(
-                QStringLiteral("File exceeds 4 GB PDFium stream limit: %1").arg(filePath));
+                QStringLiteral("File exceeds 4 GB PDFium stream limit: %1").arg(filePath),
+                generation);
             return;
         }
 
@@ -414,7 +418,8 @@ public:
             m_file.reset();
             emit m_owner->documentOpenFailed(
                 QStringLiteral("Failed to load PDF: %1")
-                    .arg(pdfiumErrorMessage(FPDF_GetLastError())));
+                    .arg(pdfiumErrorMessage(FPDF_GetLastError())),
+                generation);
             return;
         }
 
@@ -423,7 +428,8 @@ public:
             m_document.reset();
             m_file.reset();
             emit m_owner->documentOpenFailed(
-                QStringLiteral("PDF document contains no pages."));
+                QStringLiteral("PDF document contains no pages."),
+                generation);
             return;
         }
 
@@ -448,7 +454,7 @@ public:
 
         const QList<TocItem> toc = extractTableOfContents(m_document.get(), pageCount);
 
-        emit m_owner->documentOpened(filePath, pageSizesPt, pdfVersion, toc);
+        emit m_owner->documentOpened(filePath, pageSizesPt, pdfVersion, toc, generation);
     }
 
 private:
@@ -473,7 +479,7 @@ private:
         }
 
         if (pageReq.has_value()) {
-            renderPage(pageReq->pageIndex, pageReq->scale, pageReq->devicePixelRatio);
+            renderPage(pageReq->pageIndex, pageReq->scale, pageReq->devicePixelRatio, pageReq->generation);
         } else if (thumbReq.has_value()) {
             renderThumbnail(
                 thumbReq->pageIndex,
@@ -499,10 +505,10 @@ private:
         }
     }
 
-    void renderPage(int pageIndex, double scale, double devicePixelRatio)
+    void renderPage(int pageIndex, double scale, double devicePixelRatio, quint64 generation)
     {
         if (!m_document) {
-            emit m_owner->pageRenderFailed(pageIndex, QStringLiteral("No PDF document is open."));
+            emit m_owner->pageRenderFailed(pageIndex, QStringLiteral("No PDF document is open."), generation);
             return;
         }
 
@@ -513,7 +519,8 @@ private:
         if (!page) {
             emit m_owner->pageRenderFailed(
                 pageIndex,
-                QStringLiteral("Failed to load page %1.").arg(pageIndex + 1));
+                QStringLiteral("Failed to load page %1.").arg(pageIndex + 1),
+                generation);
             return;
         }
 
@@ -523,7 +530,8 @@ private:
             || pageWidthPt <= 0.0 || pageHeightPt <= 0.0) {
             emit m_owner->pageRenderFailed(
                 pageIndex,
-                QStringLiteral("Page %1 has invalid dimensions.").arg(pageIndex + 1));
+                QStringLiteral("Page %1 has invalid dimensions.").arg(pageIndex + 1),
+                generation);
             return;
         }
 
@@ -552,7 +560,8 @@ private:
         if (static_cast<std::int64_t>(pixelWidth) * pixelHeight * 4 > kMaxBitmapBytes) {
             emit m_owner->pageRenderFailed(
                 pageIndex,
-                QStringLiteral("Page %1 exceeds maximum render bitmap size.").arg(pageIndex + 1));
+                QStringLiteral("Page %1 exceeds maximum render bitmap size.").arg(pageIndex + 1),
+                generation);
             return;
         }
 
@@ -562,7 +571,8 @@ private:
                 pageIndex,
                 QStringLiteral("Failed to allocate image buffer (%1x%2).")
                     .arg(pixelWidth)
-                    .arg(pixelHeight));
+                    .arg(pixelHeight),
+                generation);
             return;
         }
         image.fill(Qt::white);
@@ -576,7 +586,8 @@ private:
         if (!bitmap) {
             emit m_owner->pageRenderFailed(
                 pageIndex,
-                QStringLiteral("PDFium failed to create render bitmap."));
+                QStringLiteral("PDFium failed to create render bitmap."),
+                generation);
             return;
         }
 
@@ -591,7 +602,7 @@ private:
             FPDF_ANNOT | FPDF_LCD_TEXT);
 
         image.setDevicePixelRatio(devicePixelRatio);
-        emit m_owner->pageRendered(pageIndex, scale, devicePixelRatio, image, timer.elapsed());
+        emit m_owner->pageRendered(pageIndex, scale, devicePixelRatio, image, timer.elapsed(), generation);
     }
 
     void renderThumbnail(int pageIndex, int maxWidthPx, double devicePixelRatio, quint64 generation)
@@ -696,12 +707,12 @@ PdfWorker::~PdfWorker()
     m_thread.wait();
 }
 
-void PdfWorker::openDocument(const QString& filePath)
+void PdfWorker::openDocument(const QString& filePath, quint64 generation)
 {
     m_impl->clearAllPending();
     QMetaObject::invokeMethod(
         m_impl,
-        [impl = m_impl, filePath]() { impl->openDocument(filePath); },
+        [impl = m_impl, filePath, generation]() { impl->openDocument(filePath, generation); },
         Qt::QueuedConnection);
 }
 
@@ -714,9 +725,9 @@ void PdfWorker::closeDocument()
         Qt::QueuedConnection);
 }
 
-void PdfWorker::setPendingRenders(const QList<int>& pageIndices, double scale, double devicePixelRatio)
+void PdfWorker::setPendingRenders(const QList<int>& pageIndices, double scale, double devicePixelRatio, quint64 generation)
 {
-    m_impl->setPendingRenders(pageIndices, scale, devicePixelRatio);
+    m_impl->setPendingRenders(pageIndices, scale, devicePixelRatio, generation);
 }
 
 void PdfWorker::clearPendingRenders()
