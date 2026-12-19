@@ -104,6 +104,8 @@ private:
     bool selectionRangeForPage(int pageIndex, int textLength, int* startOut, int* endOut) const noexcept;
     void updatePageRange(int fromPage, int toPage);
     void ensurePageTextRequested(int pageIndex);
+    void touchPageTextLru(int pageIndex);
+    void evictPageTextsIfNeeded();
     void applyDragPosition(const QPointF& pos);
     void clearTextCache();
     void paintSelection(QPainter& painter, int pageIndex, const QRectF& pageScreenRect) const;
@@ -117,6 +119,7 @@ private:
     QString m_message;
 
     QHash<int, PageText> m_pageTexts;
+    QList<int> m_pageTextLru;
     QSet<int> m_requestedTextPages;
 
     bool m_selecting = false;

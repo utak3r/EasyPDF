@@ -21,6 +21,7 @@
 namespace {
 constexpr qreal kPageGap = 14.0;
 constexpr qreal kCanvasPadding = PageViewport::canvasPadding();
+constexpr qsizetype kMaxCachedTextPages = 64;
 
 bool isWordChar(QChar ch) noexcept
 {
@@ -194,6 +195,8 @@ void PageViewport::setPageText(int pageIndex, const PageText& pageText)
         return;
     }
     m_pageTexts.insert(pageIndex, pageText);
+    touchPageTextLru(pageIndex);
+    evictPageTextsIfNeeded();
 
     if (m_pendingSelectAll && m_pendingSelectPage == pageIndex) {
         m_pendingSelectAll = false;
@@ -305,6 +308,7 @@ void PageViewport::selectAllOnPage(int pageIndex)
         clearSelection();
         return;
     }
+    touchPageTextLru(pageIndex);
 
     const bool hadSel = m_selAnchor.isValid() && m_selCursor.isValid();
     const auto [oldStart, oldEnd] = normalizedSelection();
@@ -353,6 +357,7 @@ void PageViewport::applyDragPosition(const QPointF& pos)
     TextPos newCursor{targetPage, 0};
     const auto it = m_pageTexts.constFind(targetPage);
     if (it != m_pageTexts.cend()) {
+        touchPageTextLru(targetPage);
         const QRectF r = pageRect(targetPage);
         const QPointF pagePt = (pos - r.topLeft()) / m_scale;
         newCursor.charIndex = hitTestCaretIndex(*it, pagePt);
@@ -493,6 +498,7 @@ void PageViewport::mouseDoubleClickEvent(QMouseEvent* event)
         ensurePageTextRequested(pageIdx);
         return;
     }
+    touchPageTextLru(pageIdx);
 
     const QRectF r = pageRect(pageIdx);
     const QPointF pagePt = (event->position() - r.topLeft()) / m_scale;
@@ -565,6 +571,7 @@ void PageViewport::mousePressEvent(QMouseEvent* event)
 
     m_pendingSelectPage = -1;
     m_pendingSelectAll = false;
+    touchPageTextLru(pageIdx);
     m_selecting = true;
     m_autoScrollTimer.start();
     m_lastDragPos = event->position();
@@ -809,9 +816,39 @@ void PageViewport::ensurePageTextRequested(int pageIndex)
     emit pageTextRequested(pageIndex);
 }
 
+void PageViewport::touchPageTextLru(int pageIndex)
+{
+    m_pageTextLru.removeAll(pageIndex);
+    m_pageTextLru.append(pageIndex);
+}
+
+void PageViewport::evictPageTextsIfNeeded()
+{
+    if (m_pageTexts.size() <= kMaxCachedTextPages) {
+        return;
+    }
+
+    const bool hasActiveRange = m_selAnchor.isValid() && m_selCursor.isValid();
+    const auto [selStart, selEnd] = normalizedSelection();
+
+    qsizetype idx = 0;
+    while (m_pageTexts.size() > kMaxCachedTextPages && idx < m_pageTextLru.size()) {
+        const int candidate = m_pageTextLru[idx];
+        const bool inActiveSelection = hasActiveRange && candidate >= selStart.page && candidate <= selEnd.page;
+        if (inActiveSelection || candidate == m_pendingSelectPage) {
+            ++idx;
+            continue;
+        }
+        m_pageTextLru.removeAt(idx);
+        m_pageTexts.remove(candidate);
+        m_requestedTextPages.remove(candidate);
+    }
+}
+
 void PageViewport::clearTextCache()
 {
     m_pageTexts.clear();
+    m_pageTextLru.clear();
     m_requestedTextPages.clear();
     m_selecting = false;
     m_autoScrollTimer.stop();
