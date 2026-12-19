@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "render/PdfWorker.h"
+
 #include <QList>
 #include <QSizeF>
 #include <QWidget>
@@ -13,6 +15,7 @@ class QLabel;
 class QShowEvent;
 class QStackedWidget;
 class QTabWidget;
+class QTreeWidget;
 class ThumbnailListView;
 
 class NavigationPanel final : public QWidget {
@@ -23,6 +26,7 @@ public:
 
     void setDocumentOpen(bool open);
     void setDocumentPages(const QList<QSizeF>& pageSizesPt);
+    void setDocumentToc(const QList<TocItem>& toc);
     void setCurrentPage(int pageIndex);
     void notifyThumbnailReady(int pageIndex);
 
@@ -43,5 +47,7 @@ private:
     QStackedWidget* m_pagesStack = nullptr;
     QLabel* m_pagesPlaceholder = nullptr;
     ThumbnailListView* m_thumbnailView = nullptr;
+    QStackedWidget* m_contentsStack = nullptr;
     QLabel* m_contentsPlaceholder = nullptr;
+    QTreeWidget* m_tocTree = nullptr;
 };

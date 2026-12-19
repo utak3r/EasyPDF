@@ -31,6 +31,7 @@ class QScrollArea;
 class QSplitter;
 class ToolsPanel;
 class ViewerStatusBar;
+struct TocItem;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -52,7 +53,11 @@ protected:
 private slots:
     void onOpenFileRequested();
     void onAboutRequested();
-    void onDocumentOpened(const QString& filePath, const QList<QSizeF>& pageSizesPt, const QString& pdfVersion);
+    void onDocumentOpened(
+        const QString& filePath,
+        const QList<QSizeF>& pageSizesPt,
+        const QString& pdfVersion,
+        const QList<TocItem>& toc);
     void onDocumentOpenFailed(const QString& errorMessage);
     void onPageRendered(int pageIndex, double scale, double devicePixelRatio, const QImage& image, qint64 elapsedMs);
     void onPageRenderFailed(int pageIndex, const QString& errorMessage);

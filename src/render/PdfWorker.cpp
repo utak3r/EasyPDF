@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QMetaObject>
 
+#include <fpdf_doc.h>
 #include <fpdfview.h>
 
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -26,6 +28,8 @@ constexpr int kMaxThumbnailPixelDim = 1024;
 constexpr std::int64_t kMaxBitmapBytes = 256LL * 1024 * 1024; // 256 MB (ARGB32)
 constexpr double kFallbackPageWidthPt = 612.0;
 constexpr double kFallbackPageHeightPt = 792.0;
+constexpr int kMaxTocDepth = 64;
+constexpr int kMaxTocItems = 10000;
 
 struct RenderRequest {
     int pageIndex = 0;
@@ -96,6 +100,76 @@ QString pdfiumErrorMessage(unsigned long errorCode)
     default:
         return QStringLiteral("Unknown PDFium error (code %1).").arg(errorCode);
     }
+}
+
+QString readBookmarkTitle(FPDF_BOOKMARK bookmark)
+{
+    const unsigned long byteLen = FPDFBookmark_GetTitle(bookmark, nullptr, 0);
+    if (byteLen <= sizeof(char16_t)) {
+        return {};
+    }
+
+    const std::size_t charCount = (byteLen + sizeof(char16_t) - 1) / sizeof(char16_t);
+    std::vector<char16_t> buffer(charCount, u'\0');
+    FPDFBookmark_GetTitle(bookmark, buffer.data(), static_cast<unsigned long>(buffer.size() * sizeof(char16_t)));
+    buffer.back() = u'\0';
+    return QString::fromUtf16(buffer.data()).trimmed();
+}
+
+int readBookmarkPageIndex(FPDF_DOCUMENT doc, FPDF_BOOKMARK bookmark, int pageCount)
+{
+    FPDF_DEST dest = FPDFBookmark_GetDest(doc, bookmark);
+    if (!dest) {
+        FPDF_ACTION action = FPDFBookmark_GetAction(bookmark);
+        if (action && FPDFAction_GetType(action) == PDFACTION_GOTO) {
+            dest = FPDFAction_GetDest(doc, action);
+        }
+    }
+    if (!dest) {
+        return -1;
+    }
+
+    const int pageIndex = FPDFDest_GetDestPageIndex(doc, dest);
+    return (pageIndex >= 0 && pageIndex < pageCount) ? pageIndex : -1;
+}
+
+QList<TocItem> extractBookmarksRecursive(
+    FPDF_DOCUMENT doc,
+    FPDF_BOOKMARK parent,
+    int pageCount,
+    int depth,
+    int& totalItems,
+    std::unordered_set<FPDF_BOOKMARK>& visited)
+{
+    QList<TocItem> items;
+    if (depth >= kMaxTocDepth || totalItems >= kMaxTocItems) {
+        return items;
+    }
+
+    for (FPDF_BOOKMARK current = FPDFBookmark_GetFirstChild(doc, parent);
+         current != nullptr && totalItems < kMaxTocItems;
+         current = FPDFBookmark_GetNextSibling(doc, current)) {
+        if (!visited.insert(current).second) {
+            break;
+        }
+        ++totalItems;
+
+        TocItem item;
+        item.title = readBookmarkTitle(current);
+        item.pageIndex = readBookmarkPageIndex(doc, current, pageCount);
+        item.expanded = FPDFBookmark_GetCount(current) > 0;
+        item.children = extractBookmarksRecursive(doc, current, pageCount, depth + 1, totalItems, visited);
+        items.push_back(std::move(item));
+    }
+
+    return items;
+}
+
+QList<TocItem> extractTableOfContents(FPDF_DOCUMENT doc, int pageCount)
+{
+    int totalItems = 0;
+    std::unordered_set<FPDF_BOOKMARK> visited;
+    return extractBookmarksRecursive(doc, nullptr, pageCount, 0, totalItems, visited);
 }
 
 } // namespace
@@ -267,7 +341,9 @@ public:
             pdfVersion = QStringLiteral("%1.%2").arg(rawVersion / 10).arg(rawVersion % 10);
         }
 
-        emit m_owner->documentOpened(filePath, pageSizesPt, pdfVersion);
+        const QList<TocItem> toc = extractTableOfContents(m_document.get(), pageCount);
+
+        emit m_owner->documentOpened(filePath, pageSizesPt, pdfVersion, toc);
     }
 
 private:

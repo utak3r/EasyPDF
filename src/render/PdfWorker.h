@@ -11,6 +11,13 @@
 #include <QThread>
 #include <QtGlobal>
 
+struct TocItem {
+    QString title;
+    int pageIndex = -1;
+    bool expanded = false;
+    QList<TocItem> children;
+};
+
 class PdfWorker final : public QObject {
     Q_OBJECT
 
@@ -35,7 +42,11 @@ public:
     void clearPendingThumbnails();
 
 signals:
-    void documentOpened(const QString& filePath, const QList<QSizeF>& pageSizesPt, const QString& pdfVersion);
+    void documentOpened(
+        const QString& filePath,
+        const QList<QSizeF>& pageSizesPt,
+        const QString& pdfVersion,
+        const QList<TocItem>& toc);
     void documentOpenFailed(const QString& errorMessage);
     void pageRendered(int pageIndex, double scale, double devicePixelRatio, const QImage& image, qint64 elapsedMs);
     void pageRenderFailed(int pageIndex, const QString& errorMessage);
