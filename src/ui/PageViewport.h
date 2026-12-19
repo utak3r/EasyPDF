@@ -104,6 +104,7 @@ private:
     bool selectionRangeForPage(int pageIndex, int textLength, int* startOut, int* endOut) const noexcept;
     void updatePageRange(int fromPage, int toPage);
     void ensurePageTextRequested(int pageIndex);
+    void applyDragPosition(const QPointF& pos);
     void clearTextCache();
     void paintSelection(QPainter& painter, int pageIndex, const QRectF& pageScreenRect) const;
     void emitSelectionChanged();
@@ -127,5 +128,7 @@ private:
     int m_pendingSelectPage = -1;
     QPointF m_pendingSelectStartPt;
     QPointF m_pendingSelectCurrentPos;
+    QPointF m_lastDragPos;
+    bool m_hasLastDragPos = false;
     bool m_pendingSelectAll = false;
 };

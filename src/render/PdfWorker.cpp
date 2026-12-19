@@ -298,11 +298,10 @@ public:
             return;
         }
 
-        constexpr double kCoordScale = 16.0;
-        const int scaledWidth = static_cast<int>(
-            std::clamp<std::int64_t>(std::llround(pageWidthPt * kCoordScale), 1, 1000000));
-        const int scaledHeight = static_cast<int>(
-            std::clamp<std::int64_t>(std::llround(pageHeightPt * kCoordScale), 1, 1000000));
+        const double maxDimPt = std::max(pageWidthPt, pageHeightPt);
+        const double coordScale = std::min(16.0, 1000000.0 / maxDimPt);
+        const int scaledWidth = std::max(1, static_cast<int>(std::llround(pageWidthPt * coordScale)));
+        const int scaledHeight = std::max(1, static_cast<int>(std::llround(pageHeightPt * coordScale)));
 
         result.text.reserve(charCount);
         result.charRectsPt.reserve(charCount);
@@ -338,10 +337,10 @@ public:
                     int devY2 = 0;
                     if (FPDF_PageToDevice(page.get(), 0, 0, scaledWidth, scaledHeight, 0, left, top, &devX1, &devY1)
                         && FPDF_PageToDevice(page.get(), 0, 0, scaledWidth, scaledHeight, 0, right, bottom, &devX2, &devY2)) {
-                        const qreal x1 = static_cast<qreal>(std::min(devX1, devX2)) / kCoordScale;
-                        const qreal y1 = static_cast<qreal>(std::min(devY1, devY2)) / kCoordScale;
-                        const qreal x2 = static_cast<qreal>(std::max(devX1, devX2)) / kCoordScale;
-                        const qreal y2 = static_cast<qreal>(std::max(devY1, devY2)) / kCoordScale;
+                        const qreal x1 = static_cast<qreal>(std::min(devX1, devX2)) / coordScale;
+                        const qreal y1 = static_cast<qreal>(std::min(devY1, devY2)) / coordScale;
+                        const qreal x2 = static_cast<qreal>(std::max(devX1, devX2)) / coordScale;
+                        const qreal y2 = static_cast<qreal>(std::max(devY1, devY2)) / coordScale;
                         if (x2 > x1 || y2 > y1) {
                             charRectPt = QRectF(QPointF(x1, y1), QPointF(x2, y2));
                         }

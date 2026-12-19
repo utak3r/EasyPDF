@@ -5,6 +5,7 @@
 
 #include "render/PageTileCache.h"
 
+#include <QApplication>
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QEvent>
@@ -80,7 +81,12 @@ int hitTestCaretIndex(const PageText& pageText, const QPointF& pagePt, bool* exa
         return 0;
     }
     const QRectF& bestRect = pageText.charRectsPt[bestIdx];
-    return pagePt.x() > bestRect.center().x() ? bestIdx + 1 : bestIdx;
+    const bool rightHalf = pagePt.x() > bestRect.center().x();
+    int caret = rightHalf ? bestIdx + 1 : bestIdx;
+    if (caret > 0 && caret < pageText.text.size() && pageText.text[caret].isLowSurrogate()) {
+        caret = rightHalf ? caret + 1 : caret - 1;
+    }
+    return caret;
 }
 
 int hitTestCharForWord(const PageText& pageText, const QPointF& pagePt)
@@ -125,11 +131,12 @@ PageViewport::PageViewport(PageTileCache* cache, QWidget* parent)
 
     m_autoScrollTimer.setInterval(30);
     connect(&m_autoScrollTimer, &QTimer::timeout, this, [this]() {
-        if (m_selecting) {
-            emit dragAutoScrollRequested(QCursor::pos());
-        } else {
+        if (!m_selecting || (QApplication::mouseButtons() & Qt::LeftButton) == 0) {
+            m_selecting = false;
             m_autoScrollTimer.stop();
+            return;
         }
+        emit dragAutoScrollRequested(QCursor::pos());
     });
 }
 
@@ -200,7 +207,7 @@ void PageViewport::setPageText(int pageIndex, const PageText& pageText)
         if (!pageText.text.isEmpty()) {
             m_selAnchor = TextPos{pageIndex, hitTestCaretIndex(pageText, m_pendingSelectStartPt)};
             m_selCursor = m_selAnchor;
-            updateDragSelection(m_pendingSelectCurrentPos);
+            applyDragPosition(m_pendingSelectCurrentPos);
             if (!m_selecting && m_selAnchor == m_selCursor) {
                 m_selAnchor = {};
                 m_selCursor = {};
@@ -211,7 +218,12 @@ void PageViewport::setPageText(int pageIndex, const PageText& pageText)
         return;
     }
 
-    if (hasSelection()) {
+    if (m_hasLastDragPos && m_selAnchor.isValid() && m_selCursor.isValid()
+        && pageIndex == m_selCursor.page) {
+        applyDragPosition(m_lastDragPos);
+    }
+
+    if (m_selAnchor.isValid() && m_selCursor.isValid()) {
         const auto [start, end] = normalizedSelection();
         if (pageIndex >= start.page && pageIndex <= end.page) {
             updatePage(pageIndex);
@@ -227,7 +239,9 @@ bool PageViewport::hasSelection() const noexcept
     }
     const auto [start, end] = normalizedSelection();
     for (int p = start.page; p <= end.page; ++p) {
-        if (m_pageTexts.contains(p)) {
+        const auto it = m_pageTexts.constFind(p);
+        if (it != m_pageTexts.cend()
+            && selectionRangeForPage(p, static_cast<int>(it->text.size()), nullptr, nullptr)) {
             return true;
         }
     }
@@ -267,6 +281,7 @@ void PageViewport::clearSelection()
     m_selCursor = {};
     m_pendingSelectPage = -1;
     m_pendingSelectAll = false;
+    m_hasLastDragPos = false;
 
     if (hadSel) {
         updatePageRange(oldStart.page, oldEnd.page);
@@ -296,6 +311,7 @@ void PageViewport::selectAllOnPage(int pageIndex)
 
     m_selecting = false;
     m_autoScrollTimer.stop();
+    m_hasLastDragPos = false;
     m_selAnchor = TextPos{pageIndex, 0};
     m_selCursor = TextPos{pageIndex, static_cast<int>(it->text.size())};
 
@@ -312,12 +328,20 @@ void PageViewport::updateDragSelection(const QPointF& pos)
         return;
     }
 
+    m_lastDragPos = pos;
+    m_hasLastDragPos = true;
+
     if (m_pendingSelectPage >= 0) {
         m_pendingSelectCurrentPos = pos;
         return;
     }
 
-    if (!m_selAnchor.isValid()) {
+    applyDragPosition(pos);
+}
+
+void PageViewport::applyDragPosition(const QPointF& pos)
+{
+    if (m_layouts.isEmpty() || !m_selAnchor.isValid()) {
         return;
     }
 
@@ -441,10 +465,15 @@ void PageViewport::contextMenuEvent(QContextMenuEvent* event)
         return;
     }
 
+    const int clickedPage = pageIndexAtPos(event->pos());
     QMenu menu(this);
     QAction* copyAction = menu.addAction(tr("Copy"), this, [this]() { emit copyRequested(); });
     copyAction->setEnabled(hasSelection());
-    menu.addAction(tr("Select All on This Page"), this, [this]() { emit selectAllRequested(); });
+    QAction* selectAllAction = menu.addAction(
+        tr("Select All on This Page"),
+        this,
+        [this, clickedPage]() { selectAllOnPage(clickedPage); });
+    selectAllAction->setEnabled(clickedPage >= 0);
     menu.exec(event->globalPos());
 }
 
@@ -474,7 +503,12 @@ void PageViewport::mouseDoubleClickEvent(QMouseEvent* event)
 
     int start = idx;
     int end = idx + 1;
-    if (isWordChar(it->text[idx])) {
+    if (it->text[idx].isLowSurrogate() && start > 0) {
+        --start;
+    } else if (it->text[idx].isHighSurrogate() && end < it->text.size()) {
+        ++end;
+    }
+    if (isWordChar(it->text[start])) {
         while (start > 0 && isWordChar(it->text[start - 1])) {
             --start;
         }
@@ -533,6 +567,8 @@ void PageViewport::mousePressEvent(QMouseEvent* event)
     m_pendingSelectAll = false;
     m_selecting = true;
     m_autoScrollTimer.start();
+    m_lastDragPos = event->position();
+    m_hasLastDragPos = true;
     const int anchorChar = hitTestCaretIndex(*it, pagePt);
     m_selAnchor = TextPos{pageIdx, anchorChar};
     m_selCursor = m_selAnchor;
@@ -783,6 +819,7 @@ void PageViewport::clearTextCache()
     m_selCursor = {};
     m_pendingSelectPage = -1;
     m_pendingSelectAll = false;
+    m_hasLastDragPos = false;
     emitSelectionChanged();
 }
 
