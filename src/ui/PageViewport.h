@@ -17,6 +17,7 @@
 #include <QTimer>
 #include <QWidget>
 
+#include <optional>
 #include <utility>
 
 class PageTileCache;
@@ -35,6 +36,8 @@ public:
     void updatePage(int pageIndex);
 
     void setPageText(int pageIndex, const PageText& pageText);
+    void setPageImages(int pageIndex, const QList<PageImageRegion>& images);
+    std::optional<QList<int>> imageObjectPathAtPos(const QPointF& pos, int* pageIndexOut = nullptr) const;
     bool hasSelection() const noexcept;
     QString selectedText() const;
     void clearSelection();
@@ -58,6 +61,7 @@ signals:
     void pageTextRequested(int pageIndex);
     void selectionChanged(bool hasSelection);
     void copyRequested();
+    void saveImageRequested(int pageIndex, const QList<int>& objectPath);
     void dragAutoScrollRequested(const QPoint& globalPos);
 
 protected:
@@ -118,6 +122,7 @@ private:
     QString m_message;
 
     QHash<int, PageText> m_pageTexts;
+    QHash<int, QList<PageImageRegion>> m_pageImages;
     QList<int> m_pageTextLru;
     QSet<int> m_requestedTextPages;
 

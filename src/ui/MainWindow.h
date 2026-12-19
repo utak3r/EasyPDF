@@ -27,6 +27,8 @@ class QImage;
 class QSplitter;
 class ToolsPanel;
 class ViewerStatusBar;
+struct ExtractedImage;
+struct PageImageRegion;
 struct PageText;
 struct TocItem;
 
@@ -67,6 +69,10 @@ private slots:
     void onPageRenderFailed(int pageIndex, const QString& errorMessage, quint64 generation);
     void onThumbnailRendered(int pageIndex, double devicePixelRatio, const QImage& image, quint64 generation);
     void onPageTextReady(int pageIndex, const PageText& pageText, quint64 generation);
+    void onPageImagesReady(int pageIndex, const QList<PageImageRegion>& images, quint64 generation);
+    void onSaveImageRequested(int pageIndex, const QList<int>& objectPath);
+    void onImageExtracted(int pageIndex, const ExtractedImage& image, quint64 generation);
+    void onImageExtractFailed(int pageIndex, const QString& errorMessage, quint64 generation);
     void onCopyRequested();
     void onSelectAllRequested();
     void onFitWidthToggled(bool checked);
@@ -118,6 +124,7 @@ private:
     QAction* m_toggleToolsAction = nullptr;
 
     QString m_lastOpenDir;
+    QString m_lastSaveImageDir;
     bool m_hasPendingOpen = false;
     int m_currentPage = 0;
     bool m_hasPendingRenders = false;

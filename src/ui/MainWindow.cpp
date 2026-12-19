@@ -17,6 +17,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QImage>
@@ -65,6 +67,9 @@ MainWindow::MainWindow(const UiLayoutOptions& layoutOptions, QWidget* parent)
     connect(m_worker.get(), &PdfWorker::pageRenderFailed, this, &MainWindow::onPageRenderFailed);
     connect(m_worker.get(), &PdfWorker::thumbnailRendered, this, &MainWindow::onThumbnailRendered);
     connect(m_worker.get(), &PdfWorker::pageTextReady, this, &MainWindow::onPageTextReady);
+    connect(m_worker.get(), &PdfWorker::pageImagesReady, this, &MainWindow::onPageImagesReady);
+    connect(m_worker.get(), &PdfWorker::imageExtracted, this, &MainWindow::onImageExtracted);
+    connect(m_worker.get(), &PdfWorker::imageExtractFailed, this, &MainWindow::onImageExtractFailed);
 
     loadWindowSettings(this, m_layoutOptions);
 
@@ -248,6 +253,108 @@ void MainWindow::onPageTextReady(int pageIndex, const PageText& pageText, quint6
         return;
     }
     m_documentView->setPageText(pageIndex, pageText);
+}
+
+void MainWindow::onPageImagesReady(
+    int pageIndex,
+    const QList<PageImageRegion>& images,
+    quint64 generation)
+{
+    if (!m_session->isOpen() || generation != m_documentGeneration) {
+        return;
+    }
+    m_documentView->setPageImages(pageIndex, images);
+}
+
+void MainWindow::onSaveImageRequested(int pageIndex, const QList<int>& objectPath)
+{
+    if (!m_session->isOpen()) {
+        return;
+    }
+    m_statusBar->setStatusText(tr("Extracting image..."));
+    m_worker->extractImage(pageIndex, objectPath, m_documentGeneration);
+}
+
+void MainWindow::onImageExtracted(int pageIndex, const ExtractedImage& extracted, quint64 generation)
+{
+    if (!m_session->isOpen() || generation != m_documentGeneration) {
+        return;
+    }
+
+    const bool hasRawJpeg = !extracted.rawJpegData.isEmpty();
+    const QString docPath = QString::fromStdWString(m_session->filePath().wstring());
+    const QString baseName = QFileInfo(docPath).completeBaseName();
+    const QString defaultExt = hasRawJpeg ? QStringLiteral("jpg") : QStringLiteral("png");
+    const QString defaultFileName = QStringLiteral("%1_page%2.%3")
+                                        .arg(baseName.isEmpty() ? QStringLiteral("image") : baseName)
+                                        .arg(pageIndex + 1)
+                                        .arg(defaultExt);
+    const QString initialDir = m_lastSaveImageDir.isEmpty() ? m_lastOpenDir : m_lastSaveImageDir;
+    const QString initialPath = initialDir.isEmpty()
+        ? defaultFileName
+        : QDir(initialDir).filePath(defaultFileName);
+
+    const QString filters = hasRawJpeg
+        ? tr("JPEG Image (*.jpg *.jpeg);;PNG Image (*.png)")
+        : tr("PNG Image (*.png);;JPEG Image (*.jpg *.jpeg)");
+
+    QString selectedFilter;
+    QString savePath = QFileDialog::getSaveFileName(
+        this,
+        tr("Save Image"),
+        initialPath,
+        filters,
+        &selectedFilter);
+    if (savePath.isEmpty()) {
+        updateStatusBar(m_currentPage);
+        return;
+    }
+
+    if (QFileInfo(savePath).suffix().isEmpty()) {
+        const bool chooseJpg = selectedFilter.contains(QStringLiteral("*.jpg"), Qt::CaseInsensitive);
+        savePath += chooseJpg ? QStringLiteral(".jpg") : QStringLiteral(".png");
+    }
+
+    const QFileInfo saveInfo(savePath);
+    if (!saveInfo.absolutePath().isEmpty()) {
+        m_lastSaveImageDir = saveInfo.absolutePath();
+    }
+
+    const QString ext = saveInfo.suffix().toLower();
+    bool saved = false;
+    if (hasRawJpeg && (ext == QStringLiteral("jpg") || ext == QStringLiteral("jpeg"))) {
+        QFile outFile(savePath);
+        if (outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            saved = outFile.write(extracted.rawJpegData) == extracted.rawJpegData.size();
+        }
+    } else {
+        QImage img = extracted.image;
+        if (img.isNull() && hasRawJpeg) {
+            img.loadFromData(extracted.rawJpegData, "JPEG");
+        }
+        if (!img.isNull()) {
+            saved = img.save(savePath);
+        }
+    }
+
+    if (saved) {
+        m_statusBar->setStatusText(tr("Saved image to %1").arg(saveInfo.fileName()));
+    } else {
+        updateStatusBar(m_currentPage);
+        QMessageBox::warning(
+            this,
+            tr("Save Image"),
+            tr("Failed to save image to %1.").arg(savePath));
+    }
+}
+
+void MainWindow::onImageExtractFailed(int /*pageIndex*/, const QString& errorMessage, quint64 generation)
+{
+    if (!m_session->isOpen() || generation != m_documentGeneration) {
+        return;
+    }
+    updateStatusBar(m_currentPage);
+    QMessageBox::warning(this, tr("Save Image"), errorMessage);
 }
 
 void MainWindow::onCopyRequested()
@@ -450,6 +557,7 @@ void MainWindow::setupCentralWidgets()
         updateDocumentActions();
     });
     connect(m_documentView, &DocumentView::copyRequested, this, &MainWindow::onCopyRequested);
+    connect(m_documentView, &DocumentView::saveImageRequested, this, &MainWindow::onSaveImageRequested);
 }
 
 void MainWindow::setupStatusBar()

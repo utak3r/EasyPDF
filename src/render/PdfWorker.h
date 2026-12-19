@@ -39,6 +39,9 @@ public:
     // Lazily extracts character text and bounding boxes for a single page.
     void requestPageText(int pageIndex, quint64 generation);
 
+    // Extracts a single image object identified by its page/form object index path.
+    void extractImage(int pageIndex, const QList<int>& objectPath, quint64 generation);
+
 signals:
     void documentOpened(
         const QString& filePath,
@@ -57,6 +60,9 @@ signals:
     void pageRenderFailed(int pageIndex, const QString& errorMessage, quint64 generation);
     void thumbnailRendered(int pageIndex, double devicePixelRatio, const QImage& image, quint64 generation);
     void pageTextReady(int pageIndex, const PageText& pageText, quint64 generation);
+    void pageImagesReady(int pageIndex, const QList<PageImageRegion>& images, quint64 generation);
+    void imageExtracted(int pageIndex, const ExtractedImage& image, quint64 generation);
+    void imageExtractFailed(int pageIndex, const QString& errorMessage, quint64 generation);
 
 private:
     class WorkerImpl;

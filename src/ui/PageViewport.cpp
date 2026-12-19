@@ -114,6 +114,7 @@ void PageViewport::setDocumentPages(const QList<QSizeF>& pageSizesPt, double sca
     m_scale = std::max(0.05, scale);
     m_message.clear();
     clearTextCache();
+    m_pageImages.clear();
     rebuildLayout();
     updateGeometry();
     resize(m_contentSize);
@@ -143,6 +144,7 @@ void PageViewport::setMessage(const QString& text)
     m_contentSize = QSize();
     m_message = text;
     clearTextCache();
+    m_pageImages.clear();
     unsetCursor();
     updateGeometry();
     update();
@@ -200,6 +202,49 @@ void PageViewport::setPageText(int pageIndex, const PageText& pageText)
             emitSelectionChanged();
         }
     }
+}
+
+void PageViewport::setPageImages(int pageIndex, const QList<PageImageRegion>& images)
+{
+    if (pageIndex < 0 || pageIndex >= m_pageSizesPt.size()) {
+        return;
+    }
+    m_pageImages.insert(pageIndex, images);
+}
+
+std::optional<QList<int>> PageViewport::imageObjectPathAtPos(const QPointF& pos, int* pageIndexOut) const
+{
+    const int pageIdx = pageIndexAtPos(pos);
+    if (pageIndexOut) {
+        *pageIndexOut = pageIdx;
+    }
+    if (pageIdx < 0) {
+        return std::nullopt;
+    }
+
+    const auto it = m_pageImages.constFind(pageIdx);
+    if (it == m_pageImages.cend() || it->isEmpty()) {
+        return std::nullopt;
+    }
+
+    const QRectF r = pageRect(pageIdx);
+    const QPointF pagePt = (pos - r.topLeft()) / m_scale;
+
+    // Iterate in reverse draw order so the topmost overlapping image wins.
+    for (qsizetype i = it->size() - 1; i >= 0; --i) {
+        const PageImageRegion& region = (*it)[i];
+        if (!region.boundsPt.contains(pagePt)) {
+            continue;
+        }
+        if (region.quadPt.size() >= 3) {
+            if (region.quadPt.containsPoint(pagePt, Qt::OddEvenFill)) {
+                return region.objectPath;
+            }
+        } else {
+            return region.objectPath;
+        }
+    }
+    return std::nullopt;
 }
 
 bool PageViewport::hasSelection() const noexcept
@@ -446,6 +491,15 @@ void PageViewport::contextMenuEvent(QContextMenuEvent* event)
         this,
         [this, clickedPage]() { selectAllOnPage(clickedPage); });
     selectAllAction->setEnabled(clickedPage >= 0);
+
+    int imagePage = -1;
+    if (const auto imagePath = imageObjectPathAtPos(event->pos(), &imagePage); imagePath.has_value()) {
+        menu.addSeparator();
+        menu.addAction(tr("Save Image..."), this, [this, imagePage, path = *imagePath]() {
+            emit saveImageRequested(imagePage, path);
+        });
+    }
+
     menu.exec(event->globalPos());
 }
 
